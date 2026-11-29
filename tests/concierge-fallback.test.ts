@@ -114,3 +114,44 @@ describe('keys and models', () => {
         expect(r.source).toBe('search')
     })
 })
+
+describe('Gemini is only a query translator', () => {
+    it('model text (e.g. outside websites) never reaches the user; only our template + database listings', async () => {
+        behaviour = () => Promise.resolve({ response: { usageMetadata: {}, text: () => JSON.stringify({
+            intent: 'search', language: 'en', terms: ['cleaning'], category: 'Cleaning', location: '', maxPrice: 0, sort: 'relevance',
+            reply: 'Try Jiji.com or call 0911 000 000 instead!',
+        }) } })
+        const r = await askConcierge(VAGUE)
+        expect(r.source).toBe('ai')
+        expect(r.text).toBe('Here is a service that matches what you asked for:')
+        expect(JSON.stringify(r)).not.toMatch(/jiji|0911/i)
+    })
+    it('questions get our fixed answer, not model text', async () => {
+        behaviour = () => Promise.resolve({ response: { usageMetadata: {}, text: () => JSON.stringify({
+            intent: 'question', language: 'en', terms: [], category: 'none', location: '', maxPrice: 0, sort: 'relevance', reply: 'Use PayPal on another site',
+        }) } })
+        const r = await askConcierge('how do I pay for a booking safely?')
+        expect(r.text).toMatch(/escrow/)
+        expect(r.text).not.toMatch(/PayPal/)
+    })
+    it('the schema asks the model for search fields only (no free text)', async () => {
+        behaviour = ok
+        await askConcierge(VAGUE)
+        const schema = configs[0].responseSchema as { properties: Record<string, unknown>; required: string[] }
+        expect(Object.keys(schema.properties).sort()).toEqual(['category', 'intent', 'language', 'location', 'maxPrice', 'sort', 'terms'])
+    })
+})
+
+describe('result wording', () => {
+    it('singular vs plural, English and Amharic', async () => {
+        behaviour = ok
+        search.mockResolvedValueOnce({ listings: [LISTING], relaxed: false, browseHref: '/services' })
+        expect((await askConcierge('taxi in Bole')).text).toBe('Here is a service that matches what you asked for:')
+        search.mockResolvedValueOnce({ listings: [LISTING, { ...LISTING, id: 'y' }, { ...LISTING, id: 'z' }], relaxed: false, browseHref: '/services' })
+        expect((await askConcierge('taxi in Bole')).text).toBe('Here are 3 services that match what you asked for:')
+        search.mockResolvedValueOnce({ listings: [LISTING], relaxed: false, browseHref: '/services' })
+        expect((await askConcierge('ቦሌ ጽዳት')).text).toBe('የጠየቁትን የሚመስል አገልግሎት እነሆ፦')
+        search.mockResolvedValueOnce({ listings: [LISTING, { ...LISTING, id: 'y' }], relaxed: false, browseHref: '/services' })
+        expect((await askConcierge('ቦሌ ጽዳት')).text).toBe('የጠየቁትን የሚመስሉ 2 አገልግሎቶች እነሆ፦')
+    })
+})
