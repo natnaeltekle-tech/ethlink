@@ -64,9 +64,16 @@ CREATE TRIGGER sync_service_cover
     FOR EACH ROW EXECUTE FUNCTION public.sync_service_cover();
 
 -- 4. Storage limits (avatars use this bucket too; the app always uploads JPEG)
-UPDATE storage.buckets
-   SET file_size_limit = 5242880,
-       allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp']
- WHERE id = 'service-images';
+-- If this project blocks SQL changes to storage tables, everything above still
+-- applies; set the same limits in Dashboard → Storage → service-images → Edit bucket.
+DO $$
+BEGIN
+    UPDATE storage.buckets
+       SET file_size_limit = 5242880,
+           allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp']
+     WHERE id = 'service-images';
+EXCEPTION WHEN others THEN
+    RAISE NOTICE 'Could not update the service-images bucket via SQL (%). Set 5 MB + image/jpeg, image/png, image/webp in Dashboard → Storage.', SQLERRM;
+END $$;
 
 COMMIT;
