@@ -21,6 +21,10 @@ const nextConfig = {
     optimizePackageImports: ['@supabase/supabase-js'],
   },
   poweredByHeader: false,
+  // Identifies the build so long-open app pages can reload after a deploy (lib/app-update.ts).
+  env: {
+    NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || 'dev',
+  },
 };
 
 export default nextConfig;

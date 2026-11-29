@@ -7,6 +7,7 @@ import { motion, useMotionValue } from 'framer-motion';
 import { ArrowRight, Bot, Loader2, MapPin, MessageCircle, RefreshCw, Send, Star, WifiOff, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { askConcierge, type ConciergeReply } from '@/lib/actions/concierge';
+import { isStaleAppError, reloadForUpdate, takeChatResume } from '@/lib/app-update';
 import type { ConciergeListing } from '@/lib/concierge/search';
 import { formatPrice } from '@/lib/provider-screening';
 import { NewBadge } from '@/components/service/new-badge';
@@ -100,13 +101,26 @@ function FloatingChatInner({ aboveBookingBar }: { aboveBookingBar: boolean }) {
             const r: ConciergeReply = await askConcierge(text, { fast });
             setLang(r.lang);
             add({ role: 'ai', text: r.text, lang: r.lang, listings: r.listings, browseHref: r.browseHref });
-        } catch {
+        } catch (e) {
+            // Page is from before the latest deploy: reload into the new version and resend this message.
+            if (isStaleAppError(e) && reloadForUpdate({ chatMessage: text })) return;
             const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
             add({ role: 'ai', text: offline ? L[msgLang].offline : L[msgLang].failed, lang: msgLang, retry: text });
         } finally {
             setBusy(false);
         }
     }, [busy]);
+
+    // Resend the message that was interrupted by an update reload.
+    const resumed = useRef(false);
+    useEffect(() => {
+        if (resumed.current) return;
+        resumed.current = true;
+        const text = takeChatResume();
+        if (!text) return;
+        setIsOpen(true);
+        setTimeout(() => void send(text), 0);
+    }, [send]);
 
     const retry = (m: Message) => {
         setMessages((prev) => prev.filter((x) => x.id !== m.id));

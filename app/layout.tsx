@@ -16,6 +16,7 @@ import { NativeOAuthListener } from "@/components/native-oauth-listener";
 import { PushNotificationsManager } from "@/components/push-notifications";
 import { OfflineBanner } from "@/components/offline-banner";
 import { SWCleaner } from "@/components/sw-cleaner";
+import { AppUpdateWatcher } from "@/components/app-update-watcher";
 
 // P3: Lazy-load the AI chat widget — saves ~65KB on initial page load
 const FloatingChat = dynamic(
@@ -92,6 +93,7 @@ export default function RootLayout({
           style={{ height: "env(safe-area-inset-top)", backgroundColor: "#0B0C15" }}
         />
         <SWCleaner />
+        <AppUpdateWatcher />
         <ClientErrorBoundary>
           <ThemeProvider
             attribute="class"
