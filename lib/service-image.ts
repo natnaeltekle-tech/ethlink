@@ -31,6 +31,39 @@ export function getServiceImageUrl(service: {
   return DEFAULT_SERVICE_IMAGE
 }
 
+export const MAX_SERVICE_PHOTOS = 8
+
+/**
+ * Every photo of a listing, cover first, as full URLs (max 8, no duplicates).
+ * The ONLY place that knows about the legacy columns:
+ *   gallery (current) → images (legacy) → [image_url] (oldest listings)
+ */
+export function getServicePhotos(service: {
+  gallery?: unknown
+  images?: unknown
+  image_url?: string | null
+} | null | undefined): string[] {
+  if (!service) return []
+  const source = [normalizeList(service.gallery), normalizeList(service.images), normalizeList(service.image_url)]
+    .find((list) => list.length > 0) ?? []
+  const out: string[] = []
+  for (const raw of source) {
+    const url = resolveStorageUrl(raw)
+    if (url && !out.includes(url)) out.push(url)
+    if (out.length >= MAX_SERVICE_PHOTOS) break
+  }
+  return out
+}
+
+/** Storage object key ("{userId}/portfolio/x.jpg") for a public service-images URL, or null. */
+export function serviceImageStorageKey(url: string): string | null {
+  const marker = '/storage/v1/object/public/service-images/'
+  const i = url.indexOf(marker)
+  if (i < 0) return null
+  const key = decodeURIComponent(url.slice(i + marker.length).split(/[?#]/)[0])
+  return key && !key.includes('..') ? key : null
+}
+
 function normalizeList(value: unknown): string[] {
   if (!value) return []
 

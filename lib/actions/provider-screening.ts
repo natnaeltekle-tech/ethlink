@@ -1,5 +1,6 @@
 'use server'
 
+import { MAX_SERVICE_PHOTOS } from '@/lib/service-image'
 import { z } from 'zod'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
@@ -94,7 +95,7 @@ const serviceExtrasSchema = z.object({
     closesAt: z.string().regex(/^\d{2}:\d{2}$/, 'Closing time is required'),
     whatsIncluded: optionalText(1000),
     amenities: z.array(z.string().trim().max(60)).max(20),
-    gallery: z.array(z.string().url().max(2000)).max(10),
+    gallery: z.array(z.string().url().max(2000)).max(MAX_SERVICE_PHOTOS, `Up to ${MAX_SERVICE_PHOTOS} photos`),
 })
 
 export type SubmitResult = { ok: true; serviceId: string; status: VerificationStatus } | { ok: false; error: string }

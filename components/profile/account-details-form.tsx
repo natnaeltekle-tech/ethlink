@@ -7,7 +7,7 @@ import { Camera, Loader2, UserRound } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { updateAccount } from '@/lib/actions/dashboard'
 import { updateAvatarUrl } from '@/lib/actions/avatar'
-import { compressImage, fileExtension } from '@/lib/client-image'
+import { compressImage, fileExtension, UnsupportedImageError } from '@/lib/client-image'
 import { normalizeEthiopianPhone } from '@/lib/provider-screening'
 import { Avatar, Section } from '@/components/dashboard/common'
 
@@ -45,7 +45,7 @@ export function AccountDetailsForm({ account }: { account: AccountDetails }) {
         if (!picked.type.startsWith('image/')) return toast.error('Choose an image')
         setUploading(true)
         try {
-            const file = await compressImage(picked, 512, 0.85)
+            const file = await compressImage(picked, 512, 0.85, { requireWebImage: true })
             const supabase = createClient()
             const key = `${account.id}/avatar_${Date.now()}.${fileExtension(file)}`
             const { error } = await supabase.storage.from('service-images').upload(key, file, { contentType: file.type, upsert: true })
@@ -55,8 +55,8 @@ export function AccountDetailsForm({ account }: { account: AccountDetails }) {
             setAvatar(url)
             toast.success('Photo updated')
             router.refresh()
-        } catch {
-            toast.error('Could not upload the photo')
+        } catch (e) {
+            toast.error(e instanceof UnsupportedImageError ? e.message : 'Could not upload the photo')
         } finally {
             setUploading(false)
         }

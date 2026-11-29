@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation'
 import { Metadata } from 'next'
+import { getServicePhotos } from '@/lib/service-image'
 import { createClient } from '@/lib/supabase/server'
 import { getServiceDetails, getReviews, getFavoriteStatus, getPublicProviderInfo } from '@/lib/actions'
 import DesktopServiceDetails from '@/components/desktop/DesktopServiceDetails'
@@ -28,7 +29,7 @@ export async function generateMetadata({ params }: ServicePageProps): Promise<Me
         openGraph: {
             title: `${service.title} | Eth-Links`,
             description: `Check out this service in ${service.location} for ${service.price} ETB.`,
-            images: service.image_url ? [{ url: service.image_url }] : [],
+            images: getServicePhotos(service).slice(0, 1).map((url) => ({ url })),
         },
     }
 }

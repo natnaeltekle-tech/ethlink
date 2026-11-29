@@ -7,6 +7,8 @@ import { cleanLandmark, serviceSchema } from '@/lib/validations'
 import { sanitizeDescription } from '@/lib/sanitize'
 import { PRICING_UNITS, WEEK_DAYS } from '@/lib/provider-screening'
 import { revalidateWorkspaces } from '@/lib/revalidate'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { getServicePhotos, MAX_SERVICE_PHOTOS, serviceImageStorageKey } from '@/lib/service-image'
 
 export type EditableService = {
     id: string
@@ -47,7 +49,7 @@ export async function getMyServiceForEdit(serviceId: string): Promise<{ userId: 
         .eq('user_id', user.id)
         .maybeSingle()
     if (!s) return null
-    const gallery = (s.gallery?.length ? s.gallery : s.images?.length ? s.images : s.image_url ? [s.image_url] : []).filter(Boolean)
+    const gallery = getServicePhotos(s)
     return {
         userId: user.id,
         service: {
@@ -64,7 +66,7 @@ export async function getMyServiceForEdit(serviceId: string): Promise<{ userId: 
             opensAt: (s.opens_at ?? '08:00').slice(0, 5),
             closesAt: (s.closes_at ?? '18:00').slice(0, 5),
             amenities: s.amenities ?? [],
-            gallery: gallery.slice(0, 8),
+            gallery,
             latitude: s.latitude,
             longitude: s.longitude,
             isActive: s.is_active !== false,
@@ -82,7 +84,7 @@ const extrasSchema = z.object({
     closesAt: z.string().regex(/^\d{2}:\d{2}$/, 'Closing time is required'),
     whatsIncluded: optionalText(1000),
     amenities: z.array(z.string().trim().max(60)).max(20),
-    gallery: z.array(z.string().url().max(2000)).min(1, 'Keep at least one photo').max(8, 'Up to 8 photos'),
+    gallery: z.array(z.string().url().max(2000)).min(1, 'Keep at least one photo').max(MAX_SERVICE_PHOTOS, `Up to ${MAX_SERVICE_PHOTOS} photos`),
 })
 
 export type UpdateServiceResult = { ok: true } | { ok: false; error: string }
@@ -157,8 +159,35 @@ export async function updateMyService(serviceId: string, formData: FormData): Pr
         return { ok: false, error: 'Could not save your changes. Please try again.' }
     }
 
+    // Photos the provider removed: delete the files so storage doesn't fill with orphans.
+    const removed = existing.gallery.filter((u) => !extras.gallery.includes(u))
+    if (removed.length) await deleteUnusedPhotos(userId, serviceId, removed)
+
     revalidatePath(`/services/${serviceId}`)
     revalidatePath('/services')
     revalidateWorkspaces()
     return { ok: true }
+}
+
+/**
+ * Delete removed listing photos from storage. Only files in the provider's own
+ * folder, and never a file another of their listings still shows. Best effort:
+ * a failure here never fails the save.
+ */
+async function deleteUnusedPhotos(userId: string, serviceId: string, urls: string[]) {
+    try {
+        const admin = createAdminClient()
+        const { data: others } = await admin.from('services').select('gallery, images, image_url').eq('user_id', userId).neq('id', serviceId)
+        const stillUsed = new Set((others ?? []).flatMap((o) => getServicePhotos(o)))
+        const keys = urls
+            .filter((u) => !stillUsed.has(u))
+            .map(serviceImageStorageKey)
+            .filter((k): k is string => !!k && k.startsWith(`${userId}/`))
+        if (keys.length) {
+            const { error } = await admin.storage.from('service-images').remove(keys)
+            if (error) console.warn('[service-edit] photo cleanup failed:', error.message)
+        }
+    } catch (e) {
+        console.warn('[service-edit] photo cleanup skipped:', e instanceof Error ? e.message : e)
+    }
 }

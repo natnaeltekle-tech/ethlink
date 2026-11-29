@@ -1,5 +1,7 @@
 'use client'
 
+import { PhotoCountBadge } from '@/components/service/photo-gallery';
+import { getServicePhotos } from '@/lib/service-image';
 import { NewBadge } from '@/components/service/new-badge';
 import React, { useState } from 'react'
 import Link from 'next/link'
@@ -158,7 +160,10 @@ export default function MobileHome({ services = [] }: { services?: any[] }) {
               key={service.id || index}
               className="flex flex-col items-stretch justify-start rounded-3xl overflow-hidden bg-white/5 backdrop-blur-md border border-white/5 group relative"
             >
-              <NewBadge createdAt={service.created_at} reviewCount={service.review_count} className="absolute left-4 top-4 z-10" />
+              <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-1.5">
+                <NewBadge createdAt={service.created_at} reviewCount={service.review_count} />
+                <PhotoCountBadge count={getServicePhotos(service).length} />
+              </div>
               <FavoriteHeart
                 serviceId={service.id}
                 saved={fav.ids.has(service.id)}

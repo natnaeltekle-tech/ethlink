@@ -1,5 +1,7 @@
 'use client'
 
+import { PhotoCountBadge } from '@/components/service/photo-gallery'
+import { getServicePhotos } from '@/lib/service-image'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Star, MapPin } from 'lucide-react'
@@ -43,7 +45,10 @@ export function FeaturedCard({ service, onBookNow }: FeaturedCardProps) {
         />
 
         <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent" />
-        <NewBadge createdAt={service.created_at} reviewCount={service.review_count} className="absolute left-4 top-4 z-10" />
+        <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-1.5">
+          <NewBadge createdAt={service.created_at} reviewCount={service.review_count} />
+          <PhotoCountBadge count={getServicePhotos(service).length} />
+        </div>
 
         <div className="absolute bottom-0 left-0 right-0 p-6 text-white">
           {service.avg_rating && service.avg_rating > 0 && (

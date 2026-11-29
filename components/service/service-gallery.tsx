@@ -1,275 +1,75 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { useRouter } from 'next/navigation'
-import Image from 'next/image'
-import { Button } from '@/components/ui/button'
-import { Grid, Plus, Loader2 } from 'lucide-react'
-import { createClient } from '@/lib/supabase/client'
-import { addImageToGallery } from '@/lib/gallery-actions'
-import { toast } from 'sonner'
+import { useState } from 'react'
+import Link from 'next/link'
+import { ImagePlus, Images } from 'lucide-react'
 import { DEFAULT_SERVICE_IMAGE } from '@/lib/constants'
+import { PhotoCarousel, PhotoLightbox } from '@/components/service/photo-gallery'
+import { cn } from '@/lib/utils'
 
 interface ServiceGalleryProps {
-    images: string[]
+    /** All photos, cover first — from getServicePhotos(service) */
+    photos: string[]
     title: string
     isOwner?: boolean
     serviceId?: string
-    imageUrl?: string | null
 }
 
-export function ServiceGallery({ images, title, isOwner, serviceId, imageUrl }: ServiceGalleryProps) {
-    const [isUploading, setIsUploading] = useState(false)
-    const router = useRouter()
+/**
+ * Listing photos on the desktop/web service page.
+ * Narrow screens: the same swipeable carousel as the app. Wide screens: cover +
+ * up to 4 thumbnails ("+N" on the last), any photo opens the full-screen viewer.
+ * Owners manage photos in the edit form ("Edit photos").
+ */
+export function ServiceGallery({ photos, title, isOwner, serviceId }: ServiceGalleryProps) {
+    const [viewer, setViewer] = useState<number | null>(null)
+    const list = photos.length ? photos : [DEFAULT_SERVICE_IMAGE]
+    const thumbs = list.slice(1, 5)
+    const hidden = list.length - 5
 
-    // Local gallery state for optimistic UI updates
-    const initialImages = images && images.length > 0 ? images : (imageUrl ? [imageUrl] : [])
-    const [localImages, setLocalImages] = useState<string[]>(initialImages)
-
-    // Keep local state in sync when server props change (e.g. after router.refresh)
-    useEffect(() => {
-        const incoming = images && images.length > 0 ? images : (imageUrl ? [imageUrl] : [])
-        setLocalImages(incoming)
-    }, [images, imageUrl])
-
-    // Helper to get full URL
-    const getFullUrl = (path: string | null) => {
-        if (!path) return null
-        return path.startsWith('http')
-            ? path
-            : `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/service-images/${path}`
-    }
-
-    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (!e.target.files || !e.target.files[0] || !serviceId) return
-
-        const file = e.target.files[0]
-        setIsUploading(true)
-
-        try {
-            const supabase = createClient()
-            const fileExt = file.name.split('.').pop()
-            const { data: { user } } = await supabase.auth.getUser()
-            if (!user) throw new Error('Not authenticated')
-            // Uploads must live in the uploader's own folder (storage RLS)
-            const filePath = `${user.id}/${serviceId}-${Math.random().toString(36).substring(2)}.${fileExt}`
-
-            // 1. Upload to Supabase Storage
-            const { error: uploadError } = await supabase.storage
-                .from('service-images')
-                .upload(filePath, file)
-
-            if (uploadError) throw uploadError
-
-            // 2. Add to Gallery in DB
-            await addImageToGallery(serviceId, filePath)
-
-            // 3. Optimistically update local state so the image appears instantly
-            setLocalImages(prev => [...prev, filePath])
-
-            toast.success('Image added successfully!')
-
-            // 4. Refresh server data in the background to stay in sync
-            router.refresh()
-        } catch (error: any) {
-            console.error('Upload failed:', error)
-            toast.error(`Failed to upload image: ${error.message || 'Unknown error'}`)
-        } finally {
-            setIsUploading(false)
-        }
-    }
-
-    // Use the optimistic local state for rendering
-    const displayImages = localImages
-
-    // Empty state for non-owners - Return high-quality placeholder
-    if (displayImages.length === 0 && !isOwner) {
-        return (
-            <div className="relative w-full h-[300px] md:h-[500px] overflow-hidden rounded-xl bg-muted mb-6">
-                <Image
-                    src={DEFAULT_SERVICE_IMAGE}
-                    alt={title}
-                    fill
-                    className="object-cover"
-                    priority
-                />
-            </div>
-        )
-    }
-
-    // Owner view always falls through to the editable grid below
-
+    const editLink = isOwner && serviceId ? (
+        <Link href={`/services/${serviceId}/edit`}
+            className="absolute right-3 top-3 z-10 inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-black/70 px-4 text-sm font-semibold text-white backdrop-blur-sm hover:bg-black/80">
+            <ImagePlus className="h-4 w-4" />Edit photos
+        </Link>
+    ) : null
 
     return (
         <div className="relative mb-6">
-            {/* Mobile: Horizontal Scroll */}
-            <div className="md:hidden">
-                <div className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-2 -mx-4 px-4">
-                    {/* Images */}
-                    {displayImages.map((image, index) => (
-                        <div
-                            key={index}
-                            className="flex-shrink-0 w-[calc(100vw-2rem)] aspect-[4/3] relative rounded-xl overflow-hidden bg-muted snap-start"
-                        >
-                            <Image
-                                src={getFullUrl(image) || DEFAULT_SERVICE_IMAGE}
-                                alt={`${title} - ${index + 1}`}
-                                fill
-                                className="object-cover"
-                                priority={index === 0}
-                                sizes="100vw"
-                                onError={(e) => {
-                                    const target = e.currentTarget as HTMLImageElement;
-                                    if (target.src !== DEFAULT_SERVICE_IMAGE) {
-                                        target.src = DEFAULT_SERVICE_IMAGE;
-                                    }
-                                }}
-                            />
-                        </div>
-                    ))}
+            <div className="relative md:hidden">
+                <PhotoCarousel photos={photos} title={title} className="-mx-4 aspect-[4/3] sm:mx-0 sm:rounded-xl" />
+                {editLink}
+            </div>
 
-                    {/* Add Image Button - Owner Only - End of scroll */}
-                    {isOwner && serviceId && (
-                        <label className="flex-shrink-0 w-[calc(100vw-2rem)] aspect-[4/3] rounded-xl border-2 border-dashed border-primary/30 bg-muted/50 cursor-pointer hover:bg-muted transition-colors snap-start flex flex-col items-center justify-center gap-3 active:scale-[0.98]">
-                            <div className="h-16 w-16 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                                {isUploading ? <Loader2 className="w-8 h-8 animate-spin" /> : <Plus className="w-8 h-8" />}
-                            </div>
-                            <span className="text-base font-semibold text-foreground">Tap to Add Photo</span>
-                            <input type="file" className="hidden" accept="image/*" onChange={handleFileUpload} disabled={isUploading} />
-                        </label>
-                    )}
-                </div>
-
-                {/* Photo counter */}
-                {displayImages.length > 0 && (
-                    <div className="flex justify-center mt-3">
-                        <div className="px-3 py-1 rounded-full bg-black/60 text-white text-xs font-medium">
-                            {displayImages.length} {displayImages.length === 1 ? 'photo' : 'photos'}
-                        </div>
+            <div className={cn('relative hidden h-[460px] gap-2 overflow-hidden rounded-xl md:grid', thumbs.length ? 'grid-cols-2' : 'grid-cols-1')}>
+                {editLink}
+                <button type="button" onClick={() => photos.length && setViewer(0)} className="group relative h-full overflow-hidden bg-muted" aria-label={`Open photo 1 of ${list.length}`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={list[0]} alt={`${title} — photo 1`} className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                </button>
+                {thumbs.length > 0 && (
+                    <div className={cn('grid h-full gap-2', thumbs.length > 1 ? 'grid-cols-2' : 'grid-cols-1', thumbs.length > 2 ? 'grid-rows-2' : 'grid-rows-1')}>
+                        {thumbs.map((src, i) => (
+                            <button key={`${src}-${i}`} type="button" onClick={() => setViewer(i + 1)}
+                                className={cn('group relative h-full overflow-hidden bg-muted', thumbs.length === 3 && i === 0 && 'row-span-2')}
+                                aria-label={`Open photo ${i + 2} of ${list.length}`}>
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={src} alt={`${title} — photo ${i + 2}`} loading="lazy" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                                {i === thumbs.length - 1 && hidden > 0 && (
+                                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-lg font-bold text-white">+{hidden}</span>
+                                )}
+                            </button>
+                        ))}
                     </div>
                 )}
+                {list.length > 1 && (
+                    <button type="button" onClick={() => setViewer(0)}
+                        className="absolute bottom-3 right-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-black/70 px-3 text-sm font-semibold text-white backdrop-blur-sm hover:bg-black/80">
+                        <Images className="h-4 w-4" />Show all {list.length} photos
+                    </button>
+                )}
             </div>
-
-            {/* Desktop: Grid Layout (unchanged) */}
-            <div className="hidden md:block rounded-xl overflow-hidden group">
-                <div className="grid grid-cols-2 gap-2 h-[500px]">
-                    {/* Main Image (Left) */}
-                    <div className="relative h-full w-full overflow-hidden bg-muted rounded-l-xl">
-                        {displayImages[0] ? (
-                            <Image
-                                src={getFullUrl(displayImages[0]) || DEFAULT_SERVICE_IMAGE}
-                                alt={`${title} - Main`}
-                                fill
-                                className="object-cover transition-transform duration-500 hover:scale-105"
-                                priority
-                                sizes="50vw"
-                                onError={(e) => {
-                                    const target = e.currentTarget as HTMLImageElement;
-                                    if (target.src !== DEFAULT_SERVICE_IMAGE) {
-                                        target.src = DEFAULT_SERVICE_IMAGE;
-                                    }
-                                }}
-                            />
-                        ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                                {isOwner && serviceId ? (
-                                    <label className="cursor-pointer flex flex-col items-center gap-2 p-4 hover:bg-muted/50 rounded-lg transition-colors group/upload">
-                                        <div className="h-16 w-16 rounded-full bg-primary/10 group-hover/upload:bg-primary/20 flex items-center justify-center text-primary transition-colors">
-                                            {isUploading ? <Loader2 className="w-8 h-8 animate-spin" /> : <Plus className="w-8 h-8" />}
-                                        </div>
-                                        <span className="text-sm font-medium text-muted-foreground group-hover/upload:text-primary transition-colors">Add Main Photo</span>
-                                        <input type="file" className="hidden" accept="image/*" onChange={handleFileUpload} disabled={isUploading} />
-                                    </label>
-                                ) : (
-                                    <span className="text-muted-foreground">No Main Image</span>
-                                )}
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Side Images (Right) */}
-                    <div className="flex flex-col gap-2 w-full h-full">
-                        {/* Top Right */}
-                        <div className="relative h-1/2 w-full overflow-hidden bg-muted rounded-tr-xl">
-                            {displayImages[1] ? (
-                                <Image
-                                    src={getFullUrl(displayImages[1]) || DEFAULT_SERVICE_IMAGE}
-                                    alt={`${title} - 2`}
-                                    fill
-                                    className="object-cover transition-transform duration-500 hover:scale-105"
-                                    sizes="25vw"
-                                    onError={(e) => {
-                                        const target = e.currentTarget as HTMLImageElement;
-                                        if (target.src !== DEFAULT_SERVICE_IMAGE) {
-                                            target.src = DEFAULT_SERVICE_IMAGE;
-                                        }
-                                    }}
-                                />
-                            ) : (
-                                <div className="w-full h-full flex items-center justify-center">
-                                    {isOwner && serviceId ? (
-                                        <label className="cursor-pointer flex flex-col items-center gap-2 p-4 hover:bg-muted/50 rounded-lg transition-colors group/upload">
-                                            <div className="h-12 w-12 rounded-full bg-primary/10 group-hover/upload:bg-primary/20 flex items-center justify-center text-primary transition-colors">
-                                                {isUploading ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
-                                            </div>
-                                            <span className="text-xs font-medium text-muted-foreground group-hover/upload:text-primary transition-colors">Add Photo</span>
-                                            <input type="file" className="hidden" accept="image/*" onChange={handleFileUpload} disabled={isUploading} />
-                                        </label>
-                                    ) : (
-                                        <span className="text-muted-foreground/30 font-bold text-xl">Eth-Links</span>
-                                    )}
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Bottom Right */}
-                        <div className="relative h-1/2 w-full overflow-hidden bg-muted rounded-br-xl">
-                            {displayImages[2] ? (
-                                <Image
-                                    src={getFullUrl(displayImages[2]) || DEFAULT_SERVICE_IMAGE}
-                                    alt={`${title} - 3`}
-                                    fill
-                                    className="object-cover transition-transform duration-500 hover:scale-105"
-                                    sizes="25vw"
-                                    onError={(e) => {
-                                        const target = e.currentTarget as HTMLImageElement;
-                                        if (target.src !== DEFAULT_SERVICE_IMAGE) {
-                                            target.src = DEFAULT_SERVICE_IMAGE;
-                                        }
-                                    }}
-                                />
-                            ) : (
-                                <div className="w-full h-full flex items-center justify-center">
-                                    {isOwner && serviceId ? (
-                                        <label className="cursor-pointer flex flex-col items-center gap-2 p-4 hover:bg-muted/50 rounded-lg transition-colors group/upload">
-                                            <div className="h-12 w-12 rounded-full bg-primary/10 group-hover/upload:bg-primary/20 flex items-center justify-center text-primary transition-colors">
-                                                {isUploading ? <Loader2 className="w-6 h-6 animate-spin" /> : <Plus className="w-6 h-6" />}
-                                            </div>
-                                            <span className="text-xs font-medium text-muted-foreground group-hover/upload:text-primary transition-colors">Add Photo</span>
-                                            <input type="file" className="hidden" accept="image/*" onChange={handleFileUpload} disabled={isUploading} />
-                                        </label>
-                                    ) : (
-                                        <span className="text-muted-foreground/30 font-bold text-xl">Eth-Links</span>
-                                    )}
-                                </div>
-                            )}
-
-                            {/* Overlay for "View All" */}
-                            {displayImages[2] && (
-                                <div className="absolute inset-0 bg-black/10 transition-colors hover:bg-black/20 flex items-end justify-end p-4">
-                                    <Button size="sm" variant="secondary" className="gap-2 font-semibold shadow-md pointer-events-none">
-                                        <Grid className="w-4 h-4" />
-                                        See all photos
-                                    </Button>
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Floating Add Button - Owner Only */}
-
+            <PhotoLightbox photos={photos} title={title} start={viewer} onClose={() => setViewer(null)} />
         </div>
     )
 }

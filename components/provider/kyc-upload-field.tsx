@@ -45,7 +45,7 @@ export function KycUploadField({ userId, kind, label, hint, required, capture = 
         }
         setBusy(true)
         try {
-            const file = await compressImage(picked)
+            const file = await compressImage(picked, 1600, 0.82) // ID documents: keep text legible
             if (file.size > KYC_MAX_BYTES) throw new Error('File is too large (max 10 MB).')
             const key = `${userId}/${kind}-${Date.now()}.${fileExtension(file)}`
             const { error: uploadError } = await createClient()

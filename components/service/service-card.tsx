@@ -1,5 +1,7 @@
 'use client'
 
+import { PhotoCountBadge } from '@/components/service/photo-gallery'
+import { getServicePhotos } from '@/lib/service-image'
 import React from 'react'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
@@ -50,7 +52,10 @@ export function ServiceCard({ service, className, distance, priority = false }: 
                     <ServiceCover service={service} priority={priority}>
                         <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-60" />
 
-                        <NewBadge createdAt={service.created_at} reviewCount={service.review_count} className="absolute left-3 top-3" />
+                        <div className="absolute left-3 top-3 flex items-center gap-1.5">
+                            <NewBadge createdAt={service.created_at} reviewCount={service.review_count} />
+                            <PhotoCountBadge count={getServicePhotos(service).length} />
+                        </div>
 
                         <Badge
                             variant="secondary"

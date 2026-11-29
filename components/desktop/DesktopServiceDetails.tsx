@@ -1,6 +1,7 @@
 import React from 'react'
 import { ServiceHeader } from '@/components/service/service-header'
 import { ServiceGallery } from '@/components/service/service-gallery'
+import { getServicePhotos } from '@/lib/service-image'
 import { ProviderCard } from '@/components/service/provider-card'
 import { ServiceBookingInfo } from '@/components/service/service-booking-info'
 import { OwnListingNotice } from '@/components/service/own-listing-notice'
@@ -64,11 +65,10 @@ export default function DesktopServiceDetails({
                 {/* Left Column: Description and Images */}
                 <div className="lg:col-span-2 space-y-8">
                     <ServiceGallery
-                        images={service.gallery || []}
+                        photos={getServicePhotos(service)}
                         title={service.title}
-                        isOwner={user?.id && service.user_id && String(user.id) === String(service.user_id)}
+                        isOwner={Boolean(user?.id && service.user_id && String(user.id) === String(service.user_id))}
                         serviceId={service.id}
-                        imageUrl={service.image_url}
                     />
 
                     {/* Amenities */}

@@ -3,14 +3,21 @@
 import { useRef, useState } from 'react'
 import { ImagePlus, Loader2, Star, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { compressImage, fileExtension } from '@/lib/client-image'
+import { compressImage, fileExtension, UnsupportedImageError } from '@/lib/client-image'
+import { MAX_SERVICE_PHOTOS, serviceImageStorageKey } from '@/lib/service-image'
 
-const MAX_PHOTOS = 8
+const MAX_PHOTOS = MAX_SERVICE_PHOTOS
+const ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif'
+const isPhoto = (f: File) => f.type.startsWith('image/') || /\.(hei[cf])$/i.test(f.name)
 
 /**
  * Multi-photo portfolio upload to the public service-images bucket under
  * "{userId}/portfolio/…". The first photo is the listing cover.
  * Submits each public URL as a hidden "gallery" input.
+ *
+ * Photos uploaded in this session and removed before saving are deleted from
+ * storage right away; photos that were already saved on the listing are deleted
+ * by the server when the edit is saved (so cancelling the edit keeps them).
  */
 export function PortfolioUploader({ userId, onChange, initial = [] }: { userId: string; onChange?: (urls: string[]) => void; initial?: string[] }) {
     const [urls, setUrls] = useState<string[]>(initial)
@@ -24,30 +31,45 @@ export function PortfolioUploader({ userId, onChange, initial = [] }: { userId: 
         if (!files?.length) return
         setError(null)
         const room = MAX_PHOTOS - urls.length
-        const picked = Array.from(files).filter((f) => f.type.startsWith('image/')).slice(0, room)
-        if (picked.length < files.length) setError(`Up to ${MAX_PHOTOS} photos (images only).`)
+        const photos = Array.from(files).filter(isPhoto)
+        const picked = photos.slice(0, room)
+        const messages: string[] = []
+        if (photos.length < files.length) messages.push('Only photos can be added.')
+        if (photos.length > room) messages.push(`Up to ${MAX_PHOTOS} photos per listing.`)
         setBusy(picked.length)
 
         const supabase = createClient()
         const uploaded: string[] = []
         for (const original of picked) {
             try {
-                const file = await compressImage(original, 1600, 0.8)
+                const file = await compressImage(original, 1280, 0.75, { requireWebImage: true })
+                if (file.size > 5 * 1024 * 1024) throw new Error('too large')
                 const key = `${userId}/portfolio/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${fileExtension(file)}`
                 const { error: upErr } = await supabase.storage.from('service-images').upload(key, file, { contentType: file.type })
                 if (upErr) throw upErr
                 uploaded.push(supabase.storage.from('service-images').getPublicUrl(key).data.publicUrl)
             } catch (e) {
                 console.error('[portfolio] upload failed', e)
-                setError('Some photos failed to upload. Try again.')
+                messages.push(e instanceof UnsupportedImageError ? e.message
+                    : e instanceof Error && e.message === 'too large' ? `“${original.name}” is too large (max 5 MB).`
+                        : 'Some photos failed to upload. Check your connection and try again.')
             } finally {
                 setBusy((n) => Math.max(0, n - 1))
             }
         }
+        setError(messages.length ? [...new Set(messages)].join(' ') : null)
         update([...urls, ...uploaded])
     }
 
-    const remove = (i: number) => update(urls.filter((_, idx) => idx !== i))
+    const remove = (i: number) => {
+        const url = urls[i]
+        update(urls.filter((_, idx) => idx !== i))
+        // Never saved on the listing → nothing references it: delete the file now.
+        const key = serviceImageStorageKey(url)
+        if (!initial.includes(url) && key?.startsWith(`${userId}/`)) {
+            void createClient().storage.from('service-images').remove([key]).catch(() => { /* best effort */ })
+        }
+    }
     const makeCover = (i: number) => update([urls[i], ...urls.filter((_, idx) => idx !== i)])
 
     return (
@@ -85,9 +107,9 @@ export function PortfolioUploader({ userId, onChange, initial = [] }: { userId: 
                     </button>
                 )}
             </div>
-            <p className="text-xs text-muted-foreground">{urls.length}/{MAX_PHOTOS} photos · first photo is the cover</p>
+            <p className="text-xs text-muted-foreground">{urls.length}/{MAX_PHOTOS} photos · first photo is the cover · JPEG, PNG or WebP</p>
             {error && <p className="text-xs text-red-500">{error}</p>}
-            <input ref={inputRef} type="file" accept="image/*" multiple className="hidden"
+            <input ref={inputRef} type="file" accept={ACCEPT} multiple className="hidden"
                 onChange={(e) => { void handleFiles(e.target.files); e.target.value = '' }} />
         </div>
     )

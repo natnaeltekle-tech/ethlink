@@ -1,5 +1,6 @@
 'use client';
 
+import { getServicePhotos } from '@/lib/service-image'
 import { useEffect, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
@@ -17,6 +18,8 @@ interface Service {
     price: number | null;
     category: string;
     images: string[] | null;
+    gallery?: string[] | null;
+    image_url?: string | null;
     latitude?: number | null;
     longitude?: number | null;
     location?: string;
@@ -97,10 +100,10 @@ export default function ServiceMap({ services, userLocation }: ServiceMapProps) 
                     >
                         <Popup className="service-popup">
                             <div className="min-w-[200px]">
-                                {service.images && service.images[0] && (
+                                {getServicePhotos(service).length > 0 && (
                                     <div className="w-full h-32 mb-2 relative rounded overflow-hidden">
                                         <img
-                                            src={service.images[0]}
+                                            src={getServicePhotos(service)[0]}
                                             alt={service.title}
                                             className="object-cover w-full h-full"
                                         />

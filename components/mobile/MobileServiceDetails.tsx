@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { PhotoCarousel } from '@/components/service/photo-gallery';
+import { getServicePhotos } from '@/lib/service-image';
 import { getReviewableBookings } from '@/lib/actions/dashboard';
 import Link from 'next/link'
 import { TrustBadges } from '@/components/provider/trust-badges'
@@ -46,7 +48,7 @@ export default function MobileServiceDetails({
     }, [service?.id]);
     const [isSaved, setIsSaved] = useState(isFavorite);
     
-    const coverImage = service?.gallery?.[0] || service?.image_url || 'https://images.unsplash.com/photo-1600585154340-be6161a56a0c?w=800';
+    const photos = getServicePhotos(service);
 
     const handleShare = async () => {
         try {
@@ -90,16 +92,15 @@ export default function MobileServiceDetails({
         <div className="bg-background-light dark:bg-[#121212] text-slate-900 dark:text-white antialiased font-sans min-h-screen">
             {/* Hero Image Header with Floating Icons */}
             <div className="relative w-full h-[45vh]">
-                <div 
-                    className="w-full h-full bg-center bg-no-repeat bg-cover" 
-                    style={{ backgroundImage: `url("${coverImage}")` }}
-                >
+                {/* Swipeable photos (scroll-snap) with dots, "2/6" counter and tap-to-fullscreen */}
+                <PhotoCarousel photos={photos} title={service.title} className="h-full w-full" counterClassName="bottom-10" dotsClassName="bottom-10" />
+                <div className="pointer-events-none absolute inset-0">
                     {/* Floating Top Bar */}
                     <div className="absolute top-0 left-0 right-0 p-4 pt-12 flex items-center justify-between z-10">
-                        <Link href="/" className="bg-black/40 backdrop-blur-md size-12 rounded-full flex items-center justify-center text-white border border-white/10">
+                        <Link href="/" className="pointer-events-auto bg-black/40 backdrop-blur-md size-12 rounded-full flex items-center justify-center text-white border border-white/10">
                             <ChevronLeft className="w-6 h-6 ml-[-2px]" />
                         </Link>
-                        <div className="flex gap-2">
+                        <div className="pointer-events-auto flex gap-2">
                             <button onClick={handleShare} className="bg-black/40 backdrop-blur-md size-12 rounded-full flex items-center justify-center text-white border border-white/10 hover:bg-black/60 transition-colors">
                                 <Share className="w-5 h-5" />
                             </button>
@@ -109,7 +110,7 @@ export default function MobileServiceDetails({
                         </div>
                     </div>
                     {/* Bottom Gradient Overlay */}
-                    <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-[#f8f8f5] dark:from-[#121212] to-transparent"></div>
+                    <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-[#f8f8f5] dark:from-[#121212] to-transparent"></div>
                 </div>
             </div>
 
