@@ -59,7 +59,7 @@ type Failure = 'next-key' | 'next-model' | 'stop'
 function classify(error: unknown): Failure {
     const m = error instanceof Error ? error.message : String(error)
     if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|\b403\b|API key expired/i.test(m)) return 'next-key'
-    if (/timed out|\b(500|502|503|504|404)\b|UNAVAILABLE|overloaded|high demand|not found|no longer available|model name format|invalid model|fetch failed|ECONNRESET|ETIMEDOUT/i.test(m)) return 'next-model'
+    if (/timed out|\b(500|502|503|504|404)\b|UNAVAILABLE|overloaded|high demand|not found|no longer available|model name format|invalid model|invalid argument|fetch failed|ECONNRESET|ETIMEDOUT/i.test(m)) return 'next-model'
     return 'stop'
 }
 
@@ -81,8 +81,10 @@ async function callModel(modelName: string, keyIndex: number, prompt: string, ti
         ])
     } catch (error) {
         const m = error instanceof Error ? error.message : ''
-        if (/\b400\b/.test(m) && /thinking/i.test(m) && !noThinking.has(modelName)) {
-            noThinking.add(modelName) // this model doesn't take thinkingConfig: retry once without it
+        // Newer models reject thinkingBudget, sometimes only with a generic "invalid argument":
+        // retry once without thinkingConfig and stop sending it to this model.
+        if (/\b400\b/.test(m) && /thinking|invalid argument/i.test(m) && !noThinking.has(modelName)) {
+            noThinking.add(modelName)
             return callModel(modelName, keyIndex, prompt, timeoutMs)
         }
         throw error

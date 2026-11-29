@@ -24,6 +24,8 @@ const search = vi.fn()
 vi.mock('@/lib/concierge/search', () => ({ searchListings: (c: unknown) => search(c) }))
 
 const { askConcierge } = await import('@/lib/actions/concierge')
+/** Fresh module: forgets which models rejected thinkingConfig. */
+const freshConcierge = async () => { vi.resetModules(); return (await import('@/lib/actions/concierge')).askConcierge }
 const LISTING = { id: 'x', title: 'Sparkle Cleaning', category: 'Cleaning', price: 500, pricingUnit: null, location: 'Bole', avgRating: 0, reviewCount: 0, createdAt: null, image: '' }
 // Needs the AI (no clear category + area), so the fast path doesn't apply
 const VAGUE = 'someone to help tidy my flat before guests arrive'
@@ -42,7 +44,24 @@ describe('Flash-Lite call settings', () => {
         expect(configs[0]).toMatchObject({ maxOutputTokens: 250, thinkingConfig: { thinkingBudget: 0 } })
         expect(r.source).toBe('ai')
     })
+    it('generic 400 "invalid argument" with thinkingConfig → retried once without it, then remembered', async () => {
+        const askConcierge = await freshConcierge()
+        behaviour = (_m, _k, c) => (c.thinkingConfig ? fail('[400 Bad Request] Request contains an invalid argument.')() : ok())
+        expect((await askConcierge(VAGUE)).source).toBe('ai')
+        expect(configs.map((c) => 'thinkingConfig' in c)).toEqual([true, false])
+        configs.length = 0
+        expect((await askConcierge(VAGUE + ' today')).source).toBe('ai')
+        expect(configs.map((c) => 'thinkingConfig' in c)).toEqual([false])
+    })
+    it('"invalid argument" even without thinkingConfig → fallback model, ', async () => {
+        const askConcierge = await freshConcierge()
+        behaviour = (m) => (m === 'gemini-flash-lite-latest' ? fail('[400 Bad Request] Request contains an invalid argument.')() : ok())
+        const r = await askConcierge(VAGUE)
+        expect(calls).toEqual(['gemini-flash-lite-latest#1', 'gemini-flash-lite-latest#1', 'gemini-3.1-flash-lite#1'])
+        expect(r.source).toBe('ai')
+    })
     it('model that rejects thinkingConfig → retried once without it', async () => {
+        const askConcierge = await freshConcierge()
         behaviour = (_m, _k, c) => (c.thinkingConfig ? fail('[400 Bad Request] Thinking budget is not supported for this model')() : ok())
         const r = await askConcierge(VAGUE)
         expect(r.source).toBe('ai')
@@ -85,13 +104,13 @@ describe('keys and models', () => {
         expect((await askConcierge(VAGUE)).source).toBe('ai')
         expect(calls).toEqual(['gemini-flash-lite-latest#1', 'gemini-flash-lite-latest#2'])
     })
-    it('model overloaded (503) → fallback model', async () => {
+    it('model overloaded (503) → fallback model answers', async () => {
         behaviour = (m) => (m === 'gemini-flash-lite-latest' ? fail('[503 Service Unavailable] high demand')() : ok())
         const r = await askConcierge(VAGUE)
         expect(calls).toEqual(['gemini-flash-lite-latest#1', 'gemini-3.1-flash-lite#1'])
         expect(r.source).toBe('ai')
     })
-    it('bad model name (400 "unexpected model name format") → fallback model', async () => {
+    it('bad model name (400 "unexpected model name format") → fallback model answers', async () => {
         behaviour = (m) => (m === 'gemini-flash-lite-latest' ? fail('[400 Bad Request] * GenerateContentRequest.model: unexpected model name format')() : ok())
         const r = await askConcierge(VAGUE)
         expect(calls).toEqual(['gemini-flash-lite-latest#1', 'gemini-3.1-flash-lite#1'])
