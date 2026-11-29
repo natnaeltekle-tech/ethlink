@@ -12,6 +12,8 @@ const apiKey = (process.env.GOOGLE_API_KEY ?? '').trim();
 const RETIRED_MODEL = /^gemini-(pro|1\.0|1\.5)/;
 const configuredModel = (process.env.GEMINI_MODEL_VERSION ?? '').trim();
 export const GEMINI_MODEL_VERSION = configuredModel && !RETIRED_MODEL.test(configuredModel) ? configuredModel : CONFIG.GEMINI_DEFAULT_MODEL;
+const configuredFallback = (process.env.GEMINI_FALLBACK_MODEL ?? '').trim();
+export const GEMINI_FALLBACK_MODEL = configuredFallback && !RETIRED_MODEL.test(configuredFallback) ? configuredFallback : CONFIG.GEMINI_FALLBACK_MODEL;
 export const AI_TEMPERATURE = parseFloat(process.env.AI_TEMPERATURE || '0.7');
 export const AI_MAX_TOKENS = parseInt(process.env.AI_MAX_TOKENS || '2048', 10);
 export const AI_TOP_P = parseFloat(process.env.AI_TOP_P || '0.9');
@@ -24,11 +26,11 @@ export function isAIConfigured(): boolean {
 let client: GoogleGenerativeAI | null = null;
 
 /** Model with the given settings (defaults from env). Throws if AI isn't configured. */
-export const getModel = (overrides: Partial<GenerationConfig> = {}, systemInstruction?: string) => {
+export const getModel = (overrides: Partial<GenerationConfig> = {}, systemInstruction?: string, modelName: string = GEMINI_MODEL_VERSION) => {
     if (!isAIConfigured()) throw new Error('AI is not configured (GOOGLE_API_KEY missing)');
     client ??= new GoogleGenerativeAI(apiKey);
     return client.getGenerativeModel({
-        model: GEMINI_MODEL_VERSION,
+        model: modelName,
         systemInstruction,
         generationConfig: {
             temperature: AI_TEMPERATURE,
