@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { AlertTriangle, CalendarCheck, Check, CreditCard, Heart, History, Loader2, MessageCircle, Receipt, RotateCcw, Search, Star, X } from 'lucide-react'
-import { completeJob, toggleFavorite } from '@/lib/actions'
+import { completeJob, setFavorite } from '@/lib/actions'
 import { cancelMyBooking, clearRecentSearches, reportDispute, reviewBooking, type CustomerDashboard, type DashboardBooking } from '@/lib/actions/dashboard'
 import { formatPrice } from '@/lib/provider-screening'
 import { BookingFrame, Empty, Section, StatusTimeline, actionBtn } from './common'
@@ -158,7 +158,11 @@ export function SavedAndSearches({ favorites, recentSearches }: Pick<CustomerDas
 
     const unsave = async (id: string) => {
         setItems((x) => x.filter((f) => f.serviceId !== id))
-        try { await toggleFavorite(id); toast.success('Removed from saved') } catch { toast.error('Could not update'); router.refresh() }
+        try {
+            const r = await setFavorite(id, false)
+            if (!r.ok) throw new Error(r.error)
+            toast.success('Removed from saved')
+        } catch { toast.error('Could not update saved services'); router.refresh() }
     }
 
     return (

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useSaveService } from '@/components/service/favorite-heart';
 import { PhotoCarousel } from '@/components/service/photo-gallery';
 import { getServicePhotos } from '@/lib/service-image';
 import { getReviewableBookings } from '@/lib/actions/dashboard';
@@ -46,7 +47,7 @@ export default function MobileServiceDetails({
         if (!service?.id) return;
         getReviewableBookings(service.id).then((rows) => setReviewBookingId(rows[0]?.id ?? null)).catch(() => {});
     }, [service?.id]);
-    const [isSaved, setIsSaved] = useState(isFavorite);
+    const { saved: isSaved, busy: saveBusy, toggle: toggleSaved } = useSaveService(service.id, isFavorite, Boolean(currentUser?.id));
     
     const photos = getServicePhotos(service);
 
@@ -104,7 +105,7 @@ export default function MobileServiceDetails({
                             <button onClick={handleShare} className="bg-black/40 backdrop-blur-md size-12 rounded-full flex items-center justify-center text-white border border-white/10 hover:bg-black/60 transition-colors">
                                 <Share className="w-5 h-5" />
                             </button>
-                            <button onClick={() => { setIsSaved(!isSaved); toast.success(isSaved ? 'Removed from favorites' : 'Saved to favorites!'); }} className="bg-black/40 backdrop-blur-md size-12 rounded-full flex items-center justify-center border border-white/10 hover:bg-black/60 transition-colors">
+                            <button onClick={() => void toggleSaved()} disabled={saveBusy} aria-label={isSaved ? 'Remove from saved' : 'Save service'} aria-pressed={isSaved} className="bg-black/40 backdrop-blur-md size-12 rounded-full flex items-center justify-center border border-white/10 hover:bg-black/60 transition-colors">
                                 <Heart className={`w-5 h-5 transition-colors ${isSaved ? 'text-red-500 fill-red-500' : 'text-[#f5c619]'}`} />
                             </button>
                         </div>

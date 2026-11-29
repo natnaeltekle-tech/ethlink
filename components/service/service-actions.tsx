@@ -1,10 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
 import { Share2, Heart } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
-import { toggleFavorite } from '@/lib/actions'
+import { useSaveService } from '@/components/service/favorite-heart'
 import { cn } from '@/lib/utils'
 
 interface ServiceActionsProps {
@@ -15,8 +14,7 @@ interface ServiceActionsProps {
 }
 
 export function ServiceActions({ serviceId, title, initialIsFavorite, isLoggedIn }: ServiceActionsProps) {
-    const [isFavorite, setIsFavorite] = useState(initialIsFavorite)
-    const [isPending, startTransition] = useTransition()
+    const { saved: isFavorite, busy: isPending, toggle: handleToggleFavorite } = useSaveService(serviceId, initialIsFavorite, isLoggedIn)
 
     const handleShare = async () => {
         const shareData = {
@@ -44,33 +42,6 @@ export function ServiceActions({ serviceId, title, initialIsFavorite, isLoggedIn
         }
     }
 
-    const handleToggleFavorite = () => {
-        if (!isLoggedIn) {
-            toast.error('Please log in to save services')
-            return
-        }
-
-        // Optimistic update
-        setIsFavorite(!isFavorite)
-
-        startTransition(async () => {
-            try {
-                const result = await toggleFavorite(serviceId)
-                // Ensure state matches server response
-                setIsFavorite(result.isFavorite)
-                if (result.isFavorite) {
-                    toast.success('Added to favorites')
-                } else {
-                    toast.success('Removed from favorites')
-                }
-            } catch (error) {
-                // Revert on error
-                setIsFavorite(!isFavorite)
-                toast.error('Failed to update favorites')
-            }
-        })
-    }
-
     return (
         <div className="flex items-center gap-2">
             <Button
@@ -84,9 +55,11 @@ export function ServiceActions({ serviceId, title, initialIsFavorite, isLoggedIn
             <Button
                 variant="outline"
                 size="icon"
-                onClick={handleToggleFavorite}
+                onClick={() => void handleToggleFavorite()}
                 disabled={isPending}
-                title={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
+                title={isFavorite ? 'Remove from saved' : 'Save'}
+                aria-label={isFavorite ? 'Remove from saved' : 'Save service'}
+                aria-pressed={isFavorite}
                 className={cn(isFavorite && "text-red-500 hover:text-red-600")}
             >
                 <Heart className={cn("w-5 h-5", isFavorite && "fill-current")} />

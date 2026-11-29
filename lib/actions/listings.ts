@@ -172,21 +172,30 @@ export async function submitReview(serviceId: string, rating: number, comment: s
     revalidatePath(`/services/${serviceId}`)
 }
 
-export async function toggleFavorite(serviceId: string): Promise<{ isFavorite: boolean }> {
+export type SetFavoriteResult = { ok: true; isFavorite: boolean } | { ok: false; error: string; needsLogin?: boolean }
+
+/**
+ * Save (saved=true) or unsave a service for the signed-in user. Explicit target
+ * state, so double taps and stale screens can never flip it the wrong way, and
+ * repeating a request is harmless. Errors are reported, never swallowed.
+ */
+export async function setFavorite(serviceId: string, saved: boolean): Promise<SetFavoriteResult> {
+    if (!/^[0-9a-f-]{36}$/i.test(serviceId)) return { ok: false, error: 'Invalid service' }
     const supabase = await createClient()
     let user = null
     try { const { data } = await supabase.auth.getUser(); user = data.user } catch { /* expired/corrupt session */ }
-    if (!user) throw new Error('Not authenticated')
-    const { data: existing } = await supabase.from('favorites').select('*').eq('user_id', user.id).eq('service_id', serviceId).single()
-    if (existing) {
-        await supabase.from('favorites').delete().eq('user_id', user.id).eq('service_id', serviceId)
-        revalidatePath(`/services/${serviceId}`)
-        return { isFavorite: false }
-    } else {
-        await supabase.from('favorites').insert({ user_id: user.id, service_id: serviceId })
-        revalidatePath(`/services/${serviceId}`)
-        return { isFavorite: true }
+    if (!user) return { ok: false, error: 'Sign in to save services', needsLogin: true }
+
+    const { error } = saved
+        ? await supabase.from('favorites').upsert({ user_id: user.id, service_id: serviceId }, { onConflict: 'user_id,service_id', ignoreDuplicates: true })
+        : await supabase.from('favorites').delete().eq('user_id', user.id).eq('service_id', serviceId)
+    if (error) {
+        console.error('[favorites] update failed:', error.message)
+        return { ok: false, error: error.code === '23503' ? 'This service is no longer available' : 'Could not update saved services' }
     }
+    revalidatePath(`/services/${serviceId}`)
+    revalidatePath('/saved')
+    return { ok: true, isFavorite: saved }
 }
 
 export async function getFavoriteStatus(serviceId: string): Promise<boolean> {
@@ -194,7 +203,7 @@ export async function getFavoriteStatus(serviceId: string): Promise<boolean> {
     let user = null
     try { const { data } = await supabase.auth.getUser(); user = data.user } catch { /* expired/corrupt session */ }
     if (!user) return false
-    const { data } = await supabase.from('favorites').select('*').eq('user_id', user.id).eq('service_id', serviceId).single()
+    const { data } = await supabase.from('favorites').select('id').eq('user_id', user.id).eq('service_id', serviceId).maybeSingle()
     return !!data
 }
 

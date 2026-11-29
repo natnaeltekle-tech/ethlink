@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
 import { Heart } from 'lucide-react'
 import { toast } from 'sonner'
 import { createClient } from '@/lib/supabase/client'
-import { toggleFavorite } from '@/lib/actions'
+import { setFavorite } from '@/lib/actions'
 import { cn } from '@/lib/utils'
 
 /** IDs of services the signed-in user has saved (empty when signed out). */
@@ -27,6 +27,50 @@ export function useFavoriteIds() {
     return { ids, setIds, signedIn }
 }
 
+/**
+ * Save / unsave one service with an optimistic heart. Signed-out users are sent
+ * to sign in (and come back here); failures revert the heart and say so.
+ */
+export function useSaveService(serviceId: string, initialSaved: boolean, signedIn: boolean) {
+    const router = useRouter()
+    const pathname = usePathname()
+    const [saved, setSaved] = useState(initialSaved)
+    const [busy, setBusy] = useState(false)
+    const latest = useRef(0)
+    useEffect(() => { setSaved(initialSaved) }, [initialSaved])
+
+    const goToLogin = useCallback(() => {
+        toast.message('Sign in to save services')
+        router.push(`/auth/login?next=${encodeURIComponent(pathname || `/services/${serviceId}`)}`)
+    }, [router, pathname, serviceId])
+
+    const toggle = useCallback(async () => {
+        if (!signedIn) return goToLogin()
+        const next = !saved
+        const call = ++latest.current
+        setSaved(next)
+        setBusy(true)
+        try {
+            const r = await setFavorite(serviceId, next)
+            if (call !== latest.current) return // a newer tap already won
+            if (!r.ok) {
+                setSaved(!next)
+                if (r.needsLogin) return goToLogin()
+                toast.error(r.error)
+                return
+            }
+            if (next) toast.success('Saved', { action: { label: 'View saved', onClick: () => router.push('/saved') } })
+            else toast.success('Removed from saved')
+        } catch {
+            if (call === latest.current) { setSaved(!next); toast.error('Could not update saved services. Check your connection.') }
+        } finally {
+            if (call === latest.current) setBusy(false)
+        }
+    }, [signedIn, saved, serviceId, goToLogin, router])
+
+    return { saved, busy, toggle }
+}
+
 export function FavoriteHeart({ serviceId, saved, signedIn, onChange, className }: {
     serviceId: string; saved: boolean; signedIn: boolean; onChange: (saved: boolean) => void; className?: string
 }) {
@@ -42,13 +86,15 @@ export function FavoriteHeart({ serviceId, saved, signedIn, onChange, className 
             onClick={async (e) => {
                 e.preventDefault()
                 e.stopPropagation()
-                if (!signedIn) return router.push(`/auth/login?next=/services/${serviceId}`)
+                if (!signedIn) { toast.message('Sign in to save services'); return router.push(`/auth/login?next=/services/${serviceId}`) }
                 setBusy(true)
                 onChange(!saved)
                 try {
-                    const r = await toggleFavorite(serviceId)
+                    const r = await setFavorite(serviceId, !saved)
+                    if (!r.ok) throw new Error(r.error)
                     onChange(r.isFavorite)
-                    toast.success(r.isFavorite ? 'Saved — find it in your dashboard' : 'Removed from saved')
+                    if (r.isFavorite) toast.success('Saved', { action: { label: 'View saved', onClick: () => router.push('/saved') } })
+                    else toast.success('Removed from saved')
                 } catch {
                     onChange(saved)
                     toast.error('Could not update saved services')

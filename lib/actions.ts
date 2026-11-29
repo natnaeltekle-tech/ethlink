@@ -8,7 +8,7 @@ export {
     getReviews,
     createService,
     submitReview,
-    toggleFavorite,
+    setFavorite,
     getFavoriteStatus,
     getProviderServices,
     toggleServiceStatus,
