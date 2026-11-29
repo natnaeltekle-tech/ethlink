@@ -85,7 +85,7 @@ function FloatingChatInner({ aboveBookingBar }: { aboveBookingBar: boolean }) {
 
     const add = (m: Omit<Message, 'id'>) => setMessages((prev) => [...prev, { ...m, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
 
-    const send = useCallback(async (raw: string, { echo = true } = {}) => {
+    const send = useCallback(async (raw: string, { echo = true, fast = false } = {}) => {
         const text = raw.trim();
         if (!text || busy) return;
         const msgLang: Lang = ETHIOPIC.test(text) ? 'am' : 'en';
@@ -97,7 +97,7 @@ function FloatingChatInner({ aboveBookingBar }: { aboveBookingBar: boolean }) {
         }
         setBusy(true);
         try {
-            const r: ConciergeReply = await askConcierge(text);
+            const r: ConciergeReply = await askConcierge(text, { fast });
             setLang(r.lang);
             add({ role: 'ai', text: r.text, lang: r.lang, listings: r.listings, browseHref: r.browseHref });
         } catch {
@@ -200,7 +200,7 @@ function FloatingChatInner({ aboveBookingBar }: { aboveBookingBar: boolean }) {
                                     {messages.length === 1 && !busy && (
                                         <div className="flex flex-wrap gap-2 pt-1">
                                             {SUGGESTIONS.map((q) => (
-                                                <button key={q} type="button" onClick={() => void send(q)} className="min-h-[34px] rounded-full border border-white/15 px-3 text-xs text-white/80 hover:border-[#FACC15]/60">{q}</button>
+                                                <button key={q} type="button" onClick={() => void send(q, { fast: true })} className="min-h-[34px] rounded-full border border-white/15 px-3 text-xs text-white/80 hover:border-[#FACC15]/60">{q}</button>
                                             ))}
                                         </div>
                                     )}

@@ -1,9 +1,9 @@
 export const CONFIG = {
     COMMISSION_RATE: 0.10, // 10%
-    // Google's alias for the current Flash model (fast, cheap); override with GEMINI_MODEL_VERSION.
-    GEMINI_DEFAULT_MODEL: 'gemini-flash-latest',
+    // Free-tier Flash-Lite models only (fast, cheap); override with GEMINI_MODEL_VERSION / GEMINI_FALLBACK_MODEL.
+    GEMINI_DEFAULT_MODEL: 'gemini-flash-lite-latest',
     // Used when the main model is overloaded, rate-limited, slow or unavailable.
-    GEMINI_FALLBACK_MODEL: 'gemini-flash-lite-latest',
+    GEMINI_FALLBACK_MODEL: 'gemini-3.1-flash-lite',
     SUPPORTED_CURRENCIES: ['ETB'],
 
     // Add other constants as needed

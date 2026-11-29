@@ -19,6 +19,8 @@ export type ConciergeListing = {
 }
 
 const LIMIT = 4
+// Only what a chat card shows (small, fast responses on mobile data)
+const CARD_COLUMNS = 'id, title, category, price, pricing_unit, location, image_url, gallery, avg_rating, review_count, created_at'
 
 /**
  * Active listings for the criteria. Relaxes step by step so one wrong guess
@@ -40,7 +42,7 @@ export async function searchListings(c: Criteria): Promise<{ listings: Concierge
 
     for (let i = 0; i < attempts.length; i++) {
         const a = attempts[i]
-        let q = supabase.from('services_view').select('*').eq('is_active', true)
+        let q = supabase.from('services_view').select(CARD_COLUMNS).eq('is_active', true)
         if (a.category) q = q.eq('category', a.category)
         if (a.terms.length) q = q.or(a.terms.flatMap((t) => [`title.ilike.%${t}%`, `description.ilike.%${t}%`]).join(','))
         if (location) q = q.ilike('location', `%${location}%`)

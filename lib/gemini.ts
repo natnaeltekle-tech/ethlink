@@ -3,32 +3,54 @@ import { CONFIG } from '@/lib/constants';
 import { createAdminClient } from '@/lib/supabase/admin';
 
 /**
- * Gemini client. Lazy: without GOOGLE_API_KEY nothing calls Google (no failing
+ * Gemini client. Lazy: without an API key nothing calls Google (no failing
  * requests, no error spam) and the assistant uses its built-in search instead.
+ *
+ * Keys: GOOGLE_API_KEY, GOOGLE_API_KEY_2, GOOGLE_API_KEY_3 (GEMINI_API_KEY[_2] also accepted).
+ * The concierge rotates to the next key when one is rate-limited, out of quota or invalid.
+ * A key pasted into GEMINI_MODEL_VERSION / GEMINI_FALLBACK_MODEL by mistake is used as a
+ * key (never sent as a model name) and the default models apply.
  */
-const apiKey = (process.env.GOOGLE_API_KEY ?? '').trim();
+const LOOKS_LIKE_KEY = /^AIza[0-9A-Za-z_-]{20,}$/;
+const env = (name: string) => (process.env[name] ?? '').trim();
+const KEY_VARS = ['GOOGLE_API_KEY', 'GOOGLE_API_KEY_2', 'GOOGLE_API_KEY_3', 'GEMINI_API_KEY', 'GEMINI_API_KEY_2'];
+const MODEL_VARS = ['GEMINI_MODEL_VERSION', 'GEMINI_FALLBACK_MODEL'];
+const misplacedKeyVars = MODEL_VARS.filter((n) => LOOKS_LIKE_KEY.test(env(n)));
+const apiKeys = [...new Set([...KEY_VARS, ...misplacedKeyVars].map(env).filter((k) => k.length > 10 && k !== 'changeme'))];
+if (misplacedKeyVars.length) {
+    console.warn(`[AI] ${misplacedKeyVars.join(' and ')} contain(s) an API key, not a model name. Using it as a key; move it to GOOGLE_API_KEY / GOOGLE_API_KEY_2.`);
+}
 
 // Stale names from older setups (Gemini 1.x / "gemini-pro") no longer exist at Google.
 const RETIRED_MODEL = /^gemini-(pro|1\.0|1\.5)/;
-const configuredModel = (process.env.GEMINI_MODEL_VERSION ?? '').trim();
-export const GEMINI_MODEL_VERSION = configuredModel && !RETIRED_MODEL.test(configuredModel) ? configuredModel : CONFIG.GEMINI_DEFAULT_MODEL;
-const configuredFallback = (process.env.GEMINI_FALLBACK_MODEL ?? '').trim();
-export const GEMINI_FALLBACK_MODEL = configuredFallback && !RETIRED_MODEL.test(configuredFallback) ? configuredFallback : CONFIG.GEMINI_FALLBACK_MODEL;
+const modelFrom = (name: string, fallback: string) => {
+    const v = env(name);
+    return v && !LOOKS_LIKE_KEY.test(v) && !RETIRED_MODEL.test(v) ? v : fallback;
+};
+export const GEMINI_MODEL_VERSION = modelFrom('GEMINI_MODEL_VERSION', CONFIG.GEMINI_DEFAULT_MODEL);
+export const GEMINI_FALLBACK_MODEL = modelFrom('GEMINI_FALLBACK_MODEL', CONFIG.GEMINI_FALLBACK_MODEL);
 export const AI_TEMPERATURE = parseFloat(process.env.AI_TEMPERATURE || '0.7');
 export const AI_MAX_TOKENS = parseInt(process.env.AI_MAX_TOKENS || '2048', 10);
 export const AI_TOP_P = parseFloat(process.env.AI_TOP_P || '0.9');
 export const AI_TOP_K = parseInt(process.env.AI_TOP_K || '40', 10);
 
 export function isAIConfigured(): boolean {
-    return apiKey.length > 10 && apiKey !== 'changeme';
+    return apiKeys.length > 0;
 }
 
-let client: GoogleGenerativeAI | null = null;
+/** How many usable API keys are configured (values are never exposed). */
+export function aiKeyCount(): number {
+    return apiKeys.length;
+}
 
-/** Model with the given settings (defaults from env). Throws if AI isn't configured. */
-export const getModel = (overrides: Partial<GenerationConfig> = {}, systemInstruction?: string, modelName: string = GEMINI_MODEL_VERSION) => {
+const clients = new Map<number, GoogleGenerativeAI>();
+
+/** Model with the given settings (defaults from env), using key #keyIndex. Throws if AI isn't configured. */
+export const getModel = (overrides: Partial<GenerationConfig> & Record<string, unknown> = {}, systemInstruction?: string, modelName: string = GEMINI_MODEL_VERSION, keyIndex = 0) => {
     if (!isAIConfigured()) throw new Error('AI is not configured (GOOGLE_API_KEY missing)');
-    client ??= new GoogleGenerativeAI(apiKey);
+    const i = Math.abs(keyIndex) % apiKeys.length;
+    let client = clients.get(i);
+    if (!client) { client = new GoogleGenerativeAI(apiKeys[i]); clients.set(i, client); }
     return client.getGenerativeModel({
         model: modelName,
         systemInstruction,
@@ -38,7 +60,7 @@ export const getModel = (overrides: Partial<GenerationConfig> = {}, systemInstru
             topP: AI_TOP_P,
             topK: AI_TOP_K,
             ...overrides,
-        },
+        } as GenerationConfig,
     });
 };
 
