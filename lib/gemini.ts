@@ -11,7 +11,12 @@ import { createAdminClient } from '@/lib/supabase/admin';
  * A key pasted into GEMINI_MODEL_VERSION / GEMINI_FALLBACK_MODEL by mistake is used as a
  * key (never sent as a model name) and the default models apply.
  */
-const LOOKS_LIKE_KEY = /^AIza[0-9A-Za-z_-]{20,}$/;
+// Google API keys: classic "AIza…" and the newer "AQ.…" format.
+const KEY_PATTERN = 'AIza[0-9A-Za-z_-]{20,}|AQ\\.[0-9A-Za-z_.-]{20,}';
+const LOOKS_LIKE_KEY = new RegExp(`^(?:${KEY_PATTERN})$`);
+const KEY_ANYWHERE = new RegExp(KEY_PATTERN, 'g');
+/** Blank out anything that looks like an API key (for logs). */
+export const redactKeys = (text: string) => text.replace(KEY_ANYWHERE, '[redacted-key]');
 const env = (name: string) => (process.env[name] ?? '').trim();
 const KEY_VARS = ['GOOGLE_API_KEY', 'GOOGLE_API_KEY_2', 'GOOGLE_API_KEY_3', 'GEMINI_API_KEY', 'GEMINI_API_KEY_2'];
 const MODEL_VARS = ['GEMINI_MODEL_VERSION', 'GEMINI_FALLBACK_MODEL'];
@@ -23,9 +28,16 @@ if (misplacedKeyVars.length) {
 
 // Stale names from older setups (Gemini 1.x / "gemini-pro") no longer exist at Google.
 const RETIRED_MODEL = /^gemini-(pro|1\.0|1\.5)/;
+// Only real Gemini model names are sent to Google; anything else (a key, a typo) → default model.
+const VALID_MODEL = /^gemini-[a-z0-9][a-z0-9.-]*$/;
 const modelFrom = (name: string, fallback: string) => {
-    const v = env(name);
-    return v && !LOOKS_LIKE_KEY.test(v) && !RETIRED_MODEL.test(v) ? v : fallback;
+    const v = env(name).replace(/^models\//, '').toLowerCase();
+    if (!v) return fallback;
+    if (LOOKS_LIKE_KEY.test(env(name)) || !VALID_MODEL.test(v) || RETIRED_MODEL.test(v)) {
+        if (!LOOKS_LIKE_KEY.test(env(name))) console.warn(`[AI] ${name} is not a Gemini model name; using ${fallback}.`);
+        return fallback;
+    }
+    return v;
 };
 export const GEMINI_MODEL_VERSION = modelFrom('GEMINI_MODEL_VERSION', CONFIG.GEMINI_DEFAULT_MODEL);
 export const GEMINI_FALLBACK_MODEL = modelFrom('GEMINI_FALLBACK_MODEL', CONFIG.GEMINI_FALLBACK_MODEL);
@@ -81,12 +93,14 @@ export async function logAIRequest(
     options: AIRequestLogOptions = {}
 ) {
     const timestamp = new Date().toISOString();
+    modelVersion = redactKeys(modelVersion);
+    const errorMessage = error ? redactKeys(error.message) : null;
     const logEntry = {
         timestamp,
         modelVersion,
         promptLength: prompt.length,
         success,
-        error: error ? error.message : null,
+        error: errorMessage,
         inputTokens: options.inputTokens ?? null,
         outputTokens: options.outputTokens ?? null,
         totalTokens: options.totalTokens ?? null,
@@ -96,7 +110,7 @@ export async function logAIRequest(
     if (success) {
         console.log(`[${timestamp}] AI Request - Model: ${modelVersion}, Prompt Length: ${prompt.length}, Status: SUCCESS`);
     } else {
-        console.error(`[${timestamp}] AI Request - Model: ${modelVersion}, Prompt Length: ${prompt.length}, Status: FAILED - ${error?.message}`);
+        console.error(`[${timestamp}] AI Request - Model: ${modelVersion}, Prompt Length: ${prompt.length}, Status: FAILED - ${errorMessage}`);
     }
 
     try {
@@ -109,7 +123,7 @@ export async function logAIRequest(
             output_tokens: options.outputTokens ?? null,
             total_tokens: options.totalTokens ?? null,
             fallback_used: options.fallbackUsed ?? false,
-            error_message: error?.message ?? null,
+            error_message: errorMessage,
             metadata: options.metadata ?? null,
         });
 

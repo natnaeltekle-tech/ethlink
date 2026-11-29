@@ -91,6 +91,12 @@ describe('keys and models', () => {
         expect(calls).toEqual(['gemini-flash-lite-latest#1', 'gemini-3.1-flash-lite#1'])
         expect(r.source).toBe('ai')
     })
+    it('bad model name (400 "unexpected model name format") → fallback model', async () => {
+        behaviour = (m) => (m === 'gemini-flash-lite-latest' ? fail('[400 Bad Request] * GenerateContentRequest.model: unexpected model name format')() : ok())
+        const r = await askConcierge(VAGUE)
+        expect(calls).toEqual(['gemini-flash-lite-latest#1', 'gemini-3.1-flash-lite#1'])
+        expect(r.source).toBe('ai')
+    })
     it('model too slow → cut at 3.5s, fallback model answers', async () => {
         vi.useFakeTimers()
         behaviour = (m) => (m === 'gemini-flash-lite-latest' ? new Promise(() => {}) : ok())

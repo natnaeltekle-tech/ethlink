@@ -43,4 +43,26 @@ describe('Gemini keys and models from env', () => {
         const g = await load({ GOOGLE_API_KEY: FAKE(1), GEMINI_API_KEY: FAKE(1) })
         expect(g.aiKeyCount()).toBe(1)
     })
+    it('a new-format "AQ." key in GEMINI_MODEL_VERSION is used as a key, never as a model name', async () => {
+        const aq = `AQ.Ab8${'y'.repeat(40)}`
+        const g = await load({ GOOGLE_API_KEY: FAKE(1), GEMINI_MODEL_VERSION: aq })
+        expect(g.GEMINI_MODEL_VERSION).toBe('gemini-flash-lite-latest')
+        expect(g.aiKeyCount()).toBe(2)
+        expect(console.warn).toHaveBeenCalledWith(expect.not.stringContaining('AQ.Ab8'))
+    })
+    it('anything that is not a Gemini model name falls back to the default', async () => {
+        for (const bad of ['hello', 'flash lite', 'gpt-4o', 'https://example.com', 'gemini flash']) {
+            const g = await load({ GOOGLE_API_KEY: FAKE(1), GEMINI_MODEL_VERSION: bad })
+            expect(g.GEMINI_MODEL_VERSION).toBe('gemini-flash-lite-latest')
+        }
+        const g = await load({ GOOGLE_API_KEY: FAKE(1), GEMINI_MODEL_VERSION: 'models/Gemini-2.5-Flash-Lite' })
+        expect(g.GEMINI_MODEL_VERSION).toBe('gemini-2.5-flash-lite')
+    })
+    it('keys are redacted from anything logged', async () => {
+        const g = await load({ GOOGLE_API_KEY: FAKE(1) })
+        const msg = `fetch https://x/models/AQ.Ab8${'z'.repeat(30)}:generateContent?key=${FAKE(9)} failed`
+        const out = g.redactKeys(msg)
+        expect(out).not.toMatch(/AQ\.Ab8|AIza/)
+        expect(out).toContain('[redacted-key]')
+    })
 })

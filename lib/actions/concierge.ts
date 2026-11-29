@@ -59,7 +59,7 @@ type Failure = 'next-key' | 'next-model' | 'stop'
 function classify(error: unknown): Failure {
     const m = error instanceof Error ? error.message : String(error)
     if (/\b429\b|RESOURCE_EXHAUSTED|quota|rate.?limit|API_KEY_INVALID|API key not valid|PERMISSION_DENIED|\b403\b|API key expired/i.test(m)) return 'next-key'
-    if (/timed out|\b(500|502|503|504|404)\b|UNAVAILABLE|overloaded|high demand|not found|no longer available|fetch failed|ECONNRESET|ETIMEDOUT/i.test(m)) return 'next-model'
+    if (/timed out|\b(500|502|503|504|404)\b|UNAVAILABLE|overloaded|high demand|not found|no longer available|model name format|invalid model|fetch failed|ECONNRESET|ETIMEDOUT/i.test(m)) return 'next-model'
     return 'stop'
 }
 
