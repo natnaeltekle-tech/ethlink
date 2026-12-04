@@ -151,13 +151,28 @@ describe('Gemini is only a query translator', () => {
         expect(r.text).toBe('Here is a service that matches what you asked for:')
         expect(JSON.stringify(r)).not.toMatch(/jiji|0911/i)
     })
-    it('questions get our fixed answer, not model text', async () => {
+    it('every non-greeting message searches the Eth-Links database (questions too), never model text', async () => {
         behaviour = () => Promise.resolve({ response: { usageMetadata: {}, text: () => JSON.stringify({
-            intent: 'question', language: 'en', terms: [], category: 'none', location: '', maxPrice: 0, sort: 'relevance', reply: 'Use PayPal on another site',
+            intent: 'question', language: 'en', terms: ['photographer'], category: 'none', location: '', maxPrice: 0, sort: 'relevance', reply: 'Use PayPal on another site',
         }) } })
-        const r = await askConcierge('how do I pay for a booking safely?')
-        expect(r.text).toMatch(/escrow/)
-        expect(r.text).not.toMatch(/PayPal/)
+        const r = await askConcierge('who can take photos at my wedding next month?')
+        expect(search).toHaveBeenCalledTimes(1)
+        expect(r.listings).toHaveLength(1)
+        expect(r.text).toBe('Here is a service that matches what you asked for:')
+        expect(r.text).not.toMatch(/PayPal|escrow/)
+    })
+    it('nothing in the database → says so and links to all Eth-Links services (no outside suggestions)', async () => {
+        behaviour = ok
+        search.mockResolvedValue({ listings: [], relaxed: false, browseHref: '/services' })
+        const r = await askConcierge(VAGUE)
+        expect(r.listings).toEqual([])
+        expect(r.text).toMatch(/on Eth-Links/)
+        expect(r.browseHref).toBe('/services')
+    })
+    it('only greetings skip the search', async () => {
+        const r = await askConcierge('hello')
+        expect(search).not.toHaveBeenCalled()
+        expect(r.text).toMatch(/^Hi!/)
     })
     it('the schema asks the model for search fields only (no free text)', async () => {
         behaviour = ok

@@ -247,7 +247,7 @@ function FloatingChatInner({ aboveBookingBar }: { aboveBookingBar: boolean }) {
                     type="button"
                     aria-label={isOpen ? 'Close assistant' : 'Open assistant'}
                     onClick={() => { setIsOpen(!isOpen); setShowNudge(false); }}
-                    className="flex h-14 w-14 items-center justify-center rounded-full border border-[#FACC15]/40 bg-[#121214] text-[#FACC15] shadow-lg shadow-black/40 transition-transform active:scale-95"
+                    className="flex h-14 w-14 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg transition-all duration-200 hover:bg-blue-700 active:scale-95"
                 >
                     {isOpen ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
                 </button>
