@@ -4,10 +4,24 @@ import { headers } from 'next/headers'
 export const PRODUCTION_SITE_URL = 'https://ethlink-app.vercel.app'
 
 /**
- * Canonical public URL for SEO and share previews (metadataBase, canonical links,
- * robots, sitemap). Never a per-deployment *.vercel.app URL: those sit behind
- * Vercel Authentication, so crawlers and link previews can't load them.
+ * NEXT_PUBLIC_BASE_URL as a clean origin, or undefined when unset or unusable.
+ * Tolerates surrounding quotes/whitespace, a trailing slash and a missing scheme
+ * ("ethlink-app.vercel.app" → "https://ethlink-app.vercel.app"); anything that still
+ * isn't an http(s) URL is ignored rather than crashing the build or emitting bad links.
  */
+export function configuredBaseUrl(raw = process.env.NEXT_PUBLIC_BASE_URL): string | undefined {
+    const value = raw?.trim().replace(/^['"]+|['"]+$/g, '').trim()
+    if (!value) return undefined
+    const withScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`
+    try {
+        const url = new URL(withScheme)
+        if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined
+        return url.origin
+    } catch {
+        return undefined
+    }
+}
+
 /** Default share image (app/opengraph-image.jpg). Pages that set their own `openGraph`
  *  replace the root one entirely, so they must list an image explicitly. */
 export const DEFAULT_SHARE_IMAGE = {
@@ -17,9 +31,13 @@ export const DEFAULT_SHARE_IMAGE = {
     alt: 'Eth-Links — find and book trusted local services in Ethiopia',
 }
 
+/**
+ * Canonical public URL for SEO and share previews (metadataBase, canonical links,
+ * robots, sitemap). Never a per-deployment *.vercel.app URL: those sit behind
+ * Vercel Authentication, so crawlers and link previews can't load them.
+ */
 export function getSiteUrl(): string {
-    const explicit = process.env.NEXT_PUBLIC_BASE_URL?.trim()
-    return (explicit || PRODUCTION_SITE_URL).replace(/\/+$/, '')
+    return configuredBaseUrl() ?? PRODUCTION_SITE_URL
 }
 
 /**
@@ -31,8 +49,8 @@ export function getSiteUrl(): string {
  * the Capacitor app and every *.vercel.app alias keep working.
  */
 export function getBaseUrl(): string {
-    const explicit = process.env.NEXT_PUBLIC_BASE_URL?.trim()
-    if (explicit) return explicit.replace(/\/+$/, '')
+    const explicit = configuredBaseUrl()
+    if (explicit) return explicit
 
     const production = process.env.VERCEL_PROJECT_PRODUCTION_URL
     if (process.env.VERCEL_ENV === 'production' && production) return `https://${production}`
@@ -48,8 +66,8 @@ export function getBaseUrl(): string {
  * Falls back to getBaseUrl() outside a request.
  */
 export async function getRequestBaseUrl(): Promise<string> {
-    const explicit = process.env.NEXT_PUBLIC_BASE_URL?.trim()
-    if (explicit) return explicit.replace(/\/+$/, '')
+    const explicit = configuredBaseUrl()
+    if (explicit) return explicit
 
     try {
         const h = await headers()
