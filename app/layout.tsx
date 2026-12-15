@@ -17,6 +17,7 @@ import { PushNotificationsManager } from "@/components/push-notifications";
 import { OfflineBanner } from "@/components/offline-banner";
 import { SWCleaner } from "@/components/sw-cleaner";
 import { AppUpdateWatcher } from "@/components/app-update-watcher";
+import { getSiteUrl } from "@/lib/base-url";
 
 // P3: Lazy-load the AI chat widget — saves ~65KB on initial page load
 const FloatingChat = dynamic(
@@ -31,14 +32,32 @@ const FloatingChat = dynamic(
 
 import "./globals.css";
 
-const defaultUrl = process.env.VERCEL_URL
-  ? `https://${process.env.VERCEL_URL}`
-  : "http://localhost:3000";
+const SITE_DESCRIPTION =
+  "Find and book trusted local services in Ethiopia — cleaning, repairs, transport, events and more. Pay safely with Chapa escrow.";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(defaultUrl),
-  title: "Eth-Links",
-  description: "Premium service booking platform for Ethiopia",
+  // Absolute URLs for share images and canonicals. Must be the public domain:
+  // per-deployment *.vercel.app URLs are behind Vercel Authentication.
+  metadataBase: new URL(getSiteUrl()),
+  title: { default: "Eth-Links", template: "%s | Eth-Links" },
+  description: SITE_DESCRIPTION,
+  applicationName: "Eth-Links",
+  openGraph: {
+    type: "website",
+    siteName: "Eth-Links",
+    title: "Eth-Links",
+    description: SITE_DESCRIPTION,
+    locale: "en_US",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Eth-Links",
+    description: SITE_DESCRIPTION,
+  },
+  icons: {
+    icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }],
+    apple: [{ url: "/icon-192.png", sizes: "192x192" }],
+  },
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,

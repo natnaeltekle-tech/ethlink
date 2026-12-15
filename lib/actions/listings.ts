@@ -1,5 +1,6 @@
 'use server'
 
+import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { serviceSchema, reviewSchema, cleanLandmark } from '@/lib/validations'
@@ -100,11 +101,16 @@ export async function searchServicesGreedy(keyword: string, maxPrice?: number): 
     return data || []
 }
 
-export async function getServiceDetails(id: string): Promise<Service | null> {
+// One database read per request, shared by generateMetadata and the page itself.
+const loadServiceDetails = cache(async (id: string): Promise<Service | null> => {
     const supabase = await createClient()
-    const { data: service, error } = await supabase.from('services').select('*').eq('id', id).single()
+    const { data: service, error } = await supabase.from('services').select('*').eq('id', id).maybeSingle()
     if (error) { console.error('Error fetching service details:', error); return null }
     return service
+})
+
+export async function getServiceDetails(id: string): Promise<Service | null> {
+    return loadServiceDetails(id)
 }
 
 export async function getReviews(serviceId: string): Promise<any[]> {
@@ -235,18 +241,6 @@ export async function getServicesByCategory(category: string, limit: number = 4)
 export async function getLatestServices(limit: number = 4): Promise<ServiceView[]> {
     const supabase = await createClient()
     const { data: services } = await supabase.from('services_view').select('*').eq('is_active', true).order('created_at', { ascending: false }).limit(limit).returns<ServiceView[]>()
-    return services || []
-}
-
-export async function getServicesByCategoryStrict(category: string, limit: number = 24): Promise<ServiceView[]> {
-    const supabase = await createClient()
-    const { data: services } = await supabase.from('services_view').select('*').eq('is_active', true).eq('category', category).order('created_at', { ascending: false }).limit(limit).returns<ServiceView[]>()
-    return services || []
-}
-
-export async function getBuses(limit: number = 24): Promise<ServiceView[]> {
-    const supabase = await createClient()
-    const { data: services } = await supabase.from('services_view').select('*').eq('is_active', true).eq('category', 'Transport').ilike('title', '%bus%').order('created_at', { ascending: false }).limit(limit).returns<ServiceView[]>()
     return services || []
 }
 

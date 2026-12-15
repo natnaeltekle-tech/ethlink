@@ -1,4 +1,6 @@
 import { Suspense } from 'react';
+import type { Metadata } from 'next';
+import { DEFAULT_SHARE_IMAGE } from '@/lib/base-url';
 import { after } from 'next/server';
 import { recordSearch } from '@/lib/actions/dashboard';
 import Link from 'next/link';
@@ -59,6 +61,14 @@ async function ServiceResults({ filters, queryKey }: { filters: ServiceFilters; 
 
     return <ServiceListing key={queryKey} services={services} />;
 }
+
+export const metadata: Metadata = {
+  title: 'Browse services',
+  description: 'Browse verified local service providers across Ethiopia and book with Chapa escrow protection.',
+  alternates: { canonical: '/services' },
+  openGraph: { type: 'website', siteName: 'Eth-Links', url: '/services', title: 'Browse services | Eth-Links', images: [DEFAULT_SHARE_IMAGE] },
+  twitter: { card: 'summary_large_image', title: 'Browse services | Eth-Links', images: [DEFAULT_SHARE_IMAGE] },
+};
 
 export default async function ServicesPage({
     searchParams,

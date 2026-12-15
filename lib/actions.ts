@@ -14,8 +14,6 @@ export {
     toggleServiceStatus,
     getServicesByCategory,
     getLatestServices,
-    getServicesByCategoryStrict,
-    getBuses,
     deleteService,
     resetServiceImage,
 } from './actions/listings'

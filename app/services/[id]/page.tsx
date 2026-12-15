@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import { Metadata } from 'next'
 import { getServicePhotos } from '@/lib/service-image'
+import { DEFAULT_SHARE_IMAGE } from '@/lib/base-url'
 import { createClient } from '@/lib/supabase/server'
 import { getServiceDetails, getReviews, getFavoriteStatus, getPublicProviderInfo } from '@/lib/actions'
 import DesktopServiceDetails from '@/components/desktop/DesktopServiceDetails'
@@ -13,52 +14,60 @@ interface ServicePageProps {
     params: Promise<{ id: string }>
 }
 
+const plain = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim()
+
+function summary(service: { title: string; description?: string | null; location?: string | null; price?: number | null; category?: string | null }): string {
+    const price = service.price != null ? `${Number(service.price).toLocaleString('en-US')} ETB` : null
+    const facts = [service.category, service.location ? `in ${service.location}` : null, price ? `from ${price}` : null].filter(Boolean).join(' · ')
+    const body = plain(service.description)
+    const text = body ? `${body}${facts ? ` — ${facts}` : ''}` : `${service.title}${facts ? ` — ${facts}` : ''}. Book on Eth-Links with Chapa escrow protection.`
+    return text.length > 160 ? `${text.slice(0, 157).trimEnd()}…` : text
+}
+
 export async function generateMetadata({ params }: ServicePageProps): Promise<Metadata> {
     const { id } = await params
     const service = await getServiceDetails(id)
 
     if (!service) {
-        return {
-            title: 'Service Not Found',
-        }
+        return { title: 'Service not found', robots: { index: false } }
     }
 
+    const path = `/services/${service.id}`
+    const description = summary(service)
+    const photo = getServicePhotos(service)[0]
+    const images = photo ? [{ url: photo, alt: service.title }] : [DEFAULT_SHARE_IMAGE]
+
     return {
-        title: `${service.title} | Eth-Links`,
-        description: `Check out this service in ${service.location} for ${service.price} ETB.`,
-        openGraph: {
-            title: `${service.title} | Eth-Links`,
-            description: `Check out this service in ${service.location} for ${service.price} ETB.`,
-            images: getServicePhotos(service).slice(0, 1).map((url) => ({ url })),
-        },
+        title: service.title,
+        description,
+        alternates: { canonical: path },
+        openGraph: { type: 'website', siteName: 'Eth-Links', url: path, title: `${service.title} | Eth-Links`, description, images },
+        twitter: { card: 'summary_large_image', title: `${service.title} | Eth-Links`, description, images },
+        // Inactive listings stay reachable for past customers but out of search results.
+        robots: service.is_active === false ? { index: false, follow: true } : undefined,
     }
 }
 
 export default async function ServicePage({ params }: ServicePageProps) {
     const { id } = await params
     const supabase = await createClient()
-    let user = null
-    try {
-        const { data } = await supabase.auth.getUser()
-        user = data.user
-    } catch {
-        // Expired/corrupt session — render as guest
-    }
 
-    const service = await getServiceDetails(id)
+    // Session check and the (request-cached) service read run together.
+    const [user, service] = await Promise.all([
+        supabase.auth.getUser().then(({ data }) => data.user).catch(() => null), // expired/corrupt session → guest
+        getServiceDetails(id),
+    ])
 
     if (!service) {
         notFound()
     }
 
-    // Fetch reviews and favorite status in parallel
-    const [reviews, isFavorite] = await Promise.all([
+    // Everything else needs only the ids: one parallel round-trip instead of a chain.
+    const [reviews, isFavorite, provider] = await Promise.all([
         getReviews(id),
-        getFavoriteStatus(id)
+        getFavoriteStatus(id),
+        service.user_id ? getPublicProviderInfo(service.user_id) : Promise.resolve(null),
     ])
-
-    // Fetch public provider info
-    const provider = service.user_id ? await getPublicProviderInfo(service.user_id) : null
 
     const reviewCount = reviews.length
     const averageRating = reviewCount > 0
