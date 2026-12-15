@@ -1,35 +1,36 @@
 import { NextRequest } from 'next/server'
 
+/** Production origin. NEXT_PUBLIC_BASE_URL overrides it (e.g. a custom domain later). */
+export const DEFAULT_APP_ORIGIN = 'https://ethlink-app.vercel.app'
+
+function originOf(value: string | null | undefined): URL | null {
+    if (!value) return null
+    try {
+        const u = new URL(value)
+        return u.protocol === 'https:' || u.protocol === 'http:' ? u : null
+    } catch {
+        return null
+    }
+}
+
+/** The configured app origin (exact scheme + host + port). */
+export function appOrigin(): string {
+    return originOf(process.env.NEXT_PUBLIC_BASE_URL?.trim())?.origin ?? DEFAULT_APP_ORIGIN
+}
+
 /**
- * Verify request origin for mutating API routes.
- * Webhook endpoints that use HMAC signatures are exempt.
+ * Verify request origin for mutating API routes (exact matches only, never substrings).
+ * Allowed: the configured app origin, or the exact host this request was sent to
+ * (covers Vercel preview URLs and localhost). Webhook endpoints that use HMAC
+ * signatures are exempt (see isSignedWebhookRoute).
  */
 export function verifyRequestOrigin(request: NextRequest): boolean {
-    const origin = request.headers.get('origin')
-    const referer = request.headers.get('referer')
+    const source = originOf(request.headers.get('origin')) ?? originOf(request.headers.get('referer'))
+    if (!source) return false // no usable Origin/Referer — reject (likely a cross-site or direct call)
 
-    const baseUrl = process.env.NEXT_PUBLIC_BASE_URL
-    if (!baseUrl) {
-        // In development without BASE_URL, allow same-host requests
-        const host = request.headers.get('host')
-        if (!host) return false
-        if (origin) return origin.includes(host)
-        if (referer) return referer.includes(host)
-        return false
-    }
-
-    let allowedOrigin: string
-    try {
-        allowedOrigin = new URL(baseUrl).origin
-    } catch {
-        return false
-    }
-
-    if (origin) return origin === allowedOrigin
-    if (referer) return referer.startsWith(allowedOrigin)
-
-    // No origin/referer — reject (likely direct API call)
-    return false
+    if (source.origin === appOrigin()) return true
+    const host = request.headers.get('host')?.trim().toLowerCase()
+    return Boolean(host) && source.host.toLowerCase() === host
 }
 
 /**

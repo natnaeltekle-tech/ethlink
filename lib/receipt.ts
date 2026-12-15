@@ -35,7 +35,6 @@ export const METHOD_LABELS: Record<string, string> = {
     cbe: 'CBE (Commercial Bank of Ethiopia)',
     chapa: 'Chapa',
     card: 'Card (via Chapa)',
-    cash: 'Cash (confirmed by Eth-Links)',
     other: 'Bank transfer',
     test: 'Test payment (beta)',
 }

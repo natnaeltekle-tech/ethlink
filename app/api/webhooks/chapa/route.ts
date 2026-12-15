@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { isMockMode, REFERENCE_PATTERN, verifyTransfer, verifyWebhookSignature, webhookConfigured } from '@/lib/chapa'
-import { settleCharge, settlePayout } from '@/lib/escrow/service'
+import { chapaMode, isMockMode, REFERENCE_PATTERN, verifyTransfer, verifyWebhookSignature, webhookConfigured } from '@/lib/chapa'
+import { recheckRefundForCharge, settleCharge, settlePayout } from '@/lib/escrow/service'
 import { errorResponse, parseJson, readRawBody } from '@/lib/escrow/http'
 
 export const dynamic = 'force-dynamic'
@@ -8,9 +8,10 @@ export const dynamic = 'force-dynamic'
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
 
 /**
- * Chapa webhook (charges + payouts). Also receives the sandbox's simulated
- * callbacks, signed the same way. Signature first, then every charge is
- * re-verified with Chapa's API before money moves.
+ * Chapa webhook (charges, refunds, payouts). Also receives the sandbox's simulated
+ * callbacks, signed the same way. Only the payload HMAC (x-chapa-signature) is
+ * accepted, and in live mode the body is never the source of truth: charges,
+ * refunds and payouts are each re-checked with Chapa's API before money moves.
  */
 export async function POST(request: NextRequest) {
     const raw = await readRawBody(request)
@@ -26,18 +27,31 @@ export async function POST(request: NextRequest) {
     const event = (str(body.event) ?? '').toLowerCase()
     const status = (str(body.status) ?? '').toLowerCase()
     const isPayout = event.startsWith('payout') || event.startsWith('transfer') || str(body.type)?.toLowerCase() === 'payout'
+    const isRefund = event.includes('refund') || event.endsWith('reversed') || status === 'refunded' || status === 'reversed'
 
     try {
         if (isPayout) {
             const reference = str(body.reference) ?? str(body.merchant_reference)
             if (!reference || !REFERENCE_PATTERN.test(reference)) return NextResponse.json({ ok: true, ignored: 'unknown reference' })
-            const claimed = status === 'success' || event.endsWith('success') ? 'success' : status === 'failed' || event.endsWith('failed') || event.endsWith('reversed') ? 'failed' : 'pending'
-            // Live: trust Chapa's verify endpoint over the body when it gives a definite answer.
-            const checked = isMockMode() ? 'pending' : await verifyTransfer(reference)
-            const final = checked !== 'pending' ? checked : claimed
+            let final: 'success' | 'failed' | 'pending'
+            if (chapaMode() === 'live') {
+                // Live: only Chapa's verify endpoint decides. An inconclusive check stays pending
+                // (the cron re-check settles it) — a payout is never reversed on the body's word.
+                final = await verifyTransfer(reference)
+            } else {
+                // Sandbox: the body was signed by this server's own sandbox key; no real money exists.
+                final = status === 'success' || event.endsWith('success') ? 'success' : status === 'failed' || event.endsWith('failed') || event.endsWith('reversed') ? 'failed' : 'pending'
+            }
             if (final === 'pending') return NextResponse.json({ ok: true, payout: 'pending' })
-            const result = await settlePayout(reference, final === 'success', str(body.chapa_reference) ?? null, final === 'failed' ? (str(body.reason) ?? str(body.message) ?? 'Transfer failed') : null)
+            const result = await settlePayout(reference, final === 'success', str(body.chapa_reference) ?? null, final === 'failed' ? (chapaMode() === 'live' ? 'Transfer failed at the bank' : (str(body.reason) ?? str(body.message) ?? 'Transfer failed')) : null)
             return NextResponse.json({ ok: true, payout: result })
+        }
+
+        if (isRefund) {
+            const txRef = str(body.tx_ref) ?? str(body.merchant_reference) ?? str(body.trx_ref)
+            if (!txRef || txRef.length > 50) return NextResponse.json({ ok: true, ignored: 'no tx_ref' })
+            const refund = await recheckRefundForCharge(txRef)
+            return NextResponse.json({ ok: true, refund })
         }
 
         const txRef = str(body.tx_ref) ?? str(body.merchant_reference) ?? str(body.trx_ref)
@@ -54,7 +68,7 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
     const p = request.nextUrl.searchParams
     const txRef = p.get('trx_ref') ?? p.get('tx_ref')
-    if (!txRef || txRef.length > 50 || isMockMode()) return NextResponse.json({ ok: true })
+    if (!txRef || txRef.length > 50 || isMockMode() || chapaMode() !== 'live') return NextResponse.json({ ok: true })
     try {
         const outcome = await settleCharge(txRef)
         return NextResponse.json({ ok: true, charge: outcome.outcome })

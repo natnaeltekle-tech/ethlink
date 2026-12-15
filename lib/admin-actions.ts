@@ -6,7 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { escrowResolutionSchema, uuidSchema } from '@/lib/validations'
 import { isAdmin } from '@/lib/admin-auth'
 import { logPaymentEvent } from '@/lib/services/payments'
-import { confirmManualPayment } from '@/lib/escrow/service'
+import { EscrowError, startRefund } from '@/lib/escrow/service'
 import { getCommissionRate } from '@/lib/actions/payments'
 import { revalidateWorkspaces } from '@/lib/revalidate'
 
@@ -82,88 +82,6 @@ export async function getRecentBookings() {
     return data || []
 }
 
-/** Pending bookings waiting for payment confirmation (simulation / offline). */
-export async function getPendingPaymentBookings() {
-    const isAdminUser = await checkAdmin()
-    if (!isAdminUser) return []
-
-    const adminSupabase = createAdminClient()
-    const { data, error } = await adminSupabase
-        .from('bookings')
-        .select('id, status, date, created_at, user_id, services(id, title, price)')
-        .in('status', ['pending', 'confirmed'])
-        .order('created_at', { ascending: false })
-        .limit(30)
-
-    if (error) {
-        console.error('[Admin] getPendingPaymentBookings:', error)
-        return []
-    }
-    return data || []
-}
-
-/**
- * Manually confirm a pending booking as paid.
- * Uses the same idempotent escrow functions as Chapa webhooks.
- */
-export async function adminConfirmBookingPayment(
-    bookingId: string,
-    note?: string,
-    details?: { method: 'telebirr' | 'cbe' | 'cash' | 'other'; reference?: string },
-) {
-    const isAdminUser = await checkAdmin()
-    if (!isAdminUser) {
-        throw new Error('Unauthorized')
-    }
-
-    if (!uuidSchema.safeParse(bookingId).success) {
-        throw new Error('Invalid booking ID')
-    }
-
-    const adminSupabase = createAdminClient()
-    const { data: booking, error } = await adminSupabase
-        .from('bookings')
-        .select('id, status, user_id, quoted_price, services(price, title, user_id)')
-        .eq('id', bookingId)
-        .single()
-
-    if (error || !booking) {
-        throw new Error('Booking not found')
-    }
-
-    if (['paid', 'completed', 'disputed', 'refunded'].includes(booking.status)) {
-        return { success: true, status: 'already_paid' as const }
-    }
-
-    if (booking.status !== 'pending' && booking.status !== 'confirmed') {
-        throw new Error(`Cannot confirm payment for status: ${booking.status}`)
-    }
-
-    // Same escrow path as a Chapa payment: attempt with the cents split, then
-    // confirm_escrow_payment (escrow held, ledger row, push to both sides).
-    const method = details && ['telebirr', 'cbe', 'cash', 'other'].includes(details.method) ? details.method : 'other'
-    const reference = (details?.reference ?? '').trim().slice(0, 120) || null
-    let status: string
-    try {
-        status = await confirmManualPayment({ bookingId, method, reference })
-    } catch (e) {
-        throw new Error(e instanceof Error ? e.message : 'Failed to confirm payment')
-    }
-    if (status !== 'success') throw new Error(`Payment not recorded (${status})`)
-
-    await logPaymentEvent({
-        txRef: null,
-        bookingId,
-        provider: 'chapa',
-        status: 'processed',
-        message: 'admin_manual_confirm',
-        payload: { note: note?.slice(0, 500) || null, method, source: 'adminConfirmBookingPayment' },
-    })
-    revalidatePath('/admin')
-    revalidateWorkspaces()
-    return { success: true, status: 'confirmed' as const }
-}
-
 export async function adminDeleteService(id: string) {
     const isAdminUser = await checkAdmin()
     if (!isAdminUser) {
@@ -206,7 +124,7 @@ export async function resolveEscrowDispute(input: {
 
     const { data: booking, error: fetchError } = await adminSupabase
         .from('bookings')
-        .select('id, status, user_id, service_id, dispute_reason, services(user_id, title)')
+        .select('id, status, user_id, service_id, dispute_reason, refund_status, services(user_id, title)')
         .eq('id', bookingId)
         .single()
 
@@ -218,11 +136,27 @@ export async function resolveEscrowDispute(input: {
         throw new Error('Only paid or disputed escrow bookings can be resolved')
     }
 
-    const nextStatus = resolution === 'release_to_provider' ? 'completed' : 'refunded'
+    if (resolution === 'refund_customer') {
+        // Money only moves (and users are only told "refunded") once Chapa confirms it.
+        try {
+            const r = await startRefund(bookingId, reason)
+            await logPaymentEvent({ txRef: null, bookingId, provider: 'chapa', status: 'processed', message: `admin_refund_${r.outcome}`, payload: { note: reason.slice(0, 500) } })
+            revalidatePath('/admin')
+            revalidateWorkspaces()
+            return { success: r.outcome !== 'failed', status: r.outcome === 'refunded' ? 'refunded' : r.outcome === 'pending' ? 'refund_pending' : 'refund_failed', message: r.message }
+        } catch (e) {
+            throw new Error(e instanceof EscrowError ? e.message : 'Could not start the refund')
+        }
+    }
+
+    if (booking.refund_status === 'pending') {
+        throw new Error('A refund is already being processed for this booking')
+    }
+
     const { error: updateError } = await adminSupabase
         .from('bookings')
         .update({
-            status: nextStatus,
+            status: 'completed',
             // Keep the customer's own description when they opened the dispute.
             dispute_reason: booking.dispute_reason || reason,
             dispute_resolution: resolution,
@@ -239,10 +173,7 @@ export async function resolveEscrowDispute(input: {
     const service = Array.isArray(booking.services) ? booking.services[0] : booking.services
     const title = service?.title ?? 'your booking'
     const providerId = service?.user_id
-    const content =
-        resolution === 'release_to_provider'
-            ? `Dispute resolved for ${title}: payment released to the provider. Note from Eth-Links: ${reason}`
-            : `Dispute resolved for ${title}: the customer is refunded. Note from Eth-Links: ${reason}`
+    const content = `Dispute resolved for ${title}: payment released to the provider. Note from Eth-Links: ${reason}`
 
     await adminSupabase.from('notifications').insert([
         {
@@ -266,7 +197,7 @@ export async function resolveEscrowDispute(input: {
     revalidatePath('/admin')
     revalidateWorkspaces()
 
-    return { success: true, status: nextStatus }
+    return { success: true, status: 'completed' as const, message: null }
 }
 
 export async function getProviderInfo(userId: string) {
@@ -316,6 +247,8 @@ export type EscrowQueueItem = {
     amount: number
     providerEarnings: number
     disputeReason: string | null
+    refundStatus: 'pending' | 'refunded' | 'failed' | null
+    refundFailureReason: string | null
     serviceTitle: string
     customer: { id: string; name: string }
     provider: { id: string; name: string; telebirr: string | null; cbe: string | null; accountName: string | null }
@@ -325,12 +258,13 @@ export async function getEscrowQueues(): Promise<{ disputes: EscrowQueueItem[]; 
     if (!(await checkAdmin())) return null
     const admin = createAdminClient()
     const rate = await getCommissionRate()
-    const select = 'id, status, date, user_id, provider_earnings, commission_amount, dispute_reason, services(title, price, user_id)'
+    const select = 'id, status, date, user_id, provider_earnings, commission_amount, dispute_reason, refund_status, refund_failure_reason, services(title, price, user_id)'
     const [{ data: disputes }, { data: payouts }] = await Promise.all([
-        admin.from('bookings').select(select).eq('status', 'disputed').order('created_at', { ascending: true }).limit(50),
+        // Open disputes, plus paid bookings whose refund is pending or failed
+        admin.from('bookings').select(select).or('status.eq.disputed,and(status.eq.paid,refund_status.in.(pending,failed))').order('created_at', { ascending: true }).limit(50),
         admin.from('bookings').select(select).eq('status', 'completed').eq('payout_status', 'unpaid').order('date', { ascending: true }).limit(100),
     ])
-    type Row = { id: string; status: string; date: string; user_id: string; provider_earnings: number | null; commission_amount: number | null; dispute_reason: string | null; services: { title: string; price: number; user_id: string } | { title: string; price: number; user_id: string }[] | null }
+    type Row = { id: string; status: string; date: string; user_id: string; provider_earnings: number | null; commission_amount: number | null; dispute_reason: string | null; refund_status: 'pending' | 'refunded' | 'failed' | null; refund_failure_reason: string | null; services: { title: string; price: number; user_id: string } | { title: string; price: number; user_id: string }[] | null }
     const rows = [...((disputes ?? []) as unknown as Row[]), ...((payouts ?? []) as unknown as Row[])]
     const svc = (r: Row) => (Array.isArray(r.services) ? r.services[0] : r.services)
     const ids = [...new Set(rows.flatMap((r) => [r.user_id, svc(r)?.user_id].filter((x): x is string => !!x)))]
@@ -352,6 +286,7 @@ export async function getEscrowQueues(): Promise<{ disputes: EscrowQueueItem[]; 
         const app = (apps ?? []).find((a) => a.user_id === s?.user_id)
         return {
             id: r.id, status: r.status, date: r.date, amount, providerEarnings: earnings, disputeReason: r.dispute_reason,
+            refundStatus: r.refund_status ?? null, refundFailureReason: r.refund_failure_reason ?? null,
             serviceTitle: s?.title ?? 'Service',
             customer: { id: r.user_id, name: nameOf(r.user_id) },
             provider: {
@@ -363,12 +298,12 @@ export async function getEscrowQueues(): Promise<{ disputes: EscrowQueueItem[]; 
     return { disputes: ((disputes ?? []) as unknown as Row[]).map(toItem), payouts: ((payouts ?? []) as unknown as Row[]).map(toItem) }
 }
 
-export async function markPayoutSent(input: { bookingId: string; method: 'telebirr' | 'cbe' | 'cash' | 'other'; reference: string }) {
+export async function markPayoutSent(input: { bookingId: string; method: 'telebirr' | 'cbe' | 'other'; reference: string }) {
     if (!(await checkAdmin())) throw new Error('Unauthorized')
     if (!uuidSchema.safeParse(input.bookingId).success) throw new Error('Invalid booking ID')
-    if (!['telebirr', 'cbe', 'cash', 'other'].includes(input.method)) throw new Error('Choose a payout method')
+    if (!['telebirr', 'cbe', 'other'].includes(input.method)) throw new Error('Choose a payout method')
     const reference = (input.reference ?? '').trim().slice(0, 100)
-    if (input.method !== 'cash' && reference.length < 3) throw new Error('Enter the transfer reference')
+    if (reference.length < 3) throw new Error('Enter the transfer reference')
 
     const admin = createAdminClient()
     const { data: updated, error } = await admin
@@ -388,7 +323,7 @@ export async function markPayoutSent(input: { bookingId: string; method: 'telebi
     const service = Array.isArray(updated.services) ? updated.services[0] : updated.services
     if (service?.user_id) {
         const amount = updated.provider_earnings != null ? `${Number(updated.provider_earnings).toLocaleString()} ETB` : 'Your earnings'
-        const via = { telebirr: 'Telebirr', cbe: 'CBE', cash: 'cash', other: 'transfer' }[input.method]
+        const via = { telebirr: 'Telebirr', cbe: 'CBE', other: 'transfer' }[input.method]
         await admin.from('notifications').insert({
             user_id: service.user_id,
             type: 'payment' as const,

@@ -23,13 +23,13 @@ async function sessionUser() {
     }
 }
 
-/** Platform default commission as a fraction (0.10 = 10%). Display only — the database computes the real split. */
+/** Platform default commission as a fraction (0.07 = 7%). Display only — the database computes the real split. */
 export async function getCommissionRate(): Promise<number> {
     try {
         const { data } = await createAdminClient().from('commission_rules').select('rate_bps').eq('scope', 'default').maybeSingle()
         if (data?.rate_bps != null) return data.rate_bps / 10000
     } catch { /* table missing before the migration */ }
-    return 0.10
+    return 0.07
 }
 
 /**

@@ -4,8 +4,9 @@ import { centsToDecimalString, formatBps, formatETB, parseAmountToCents } from '
 
 const chapa = await import('@/lib/chapa')
 
-const KEYS = ['CHAPA_SECRET_KEY', 'CHAPA_WEBHOOK_SECRET', 'CHAPA_TRANSFER_APPROVAL_SECRET', 'CHAPA_API_VERSION', 'SUPABASE_SERVICE_ROLE_KEY'] as const
+const KEYS = ['CHAPA_SECRET_KEY', 'CHAPA_WEBHOOK_SECRET', 'CHAPA_TRANSFER_APPROVAL_SECRET', 'CHAPA_API_VERSION', 'CHAPA_SANDBOX_SECRET', 'SUPABASE_SERVICE_ROLE_KEY', 'NODE_ENV'] as const
 const saved: Record<string, string | undefined> = {}
+const envVars = process.env as Record<string, string | undefined>
 const headers = (h: Record<string, string>) => new Headers(h)
 const hmac = (secret: string, data: string) => createHmac('sha256', secret).update(data).digest('hex')
 
@@ -14,11 +15,12 @@ function okResponse(json: unknown, status = 200) {
 }
 
 beforeEach(() => {
-    for (const k of KEYS) { saved[k] = process.env[k]; delete process.env[k] }
+    for (const k of KEYS) { saved[k] = envVars[k]; delete envVars[k] }
     process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test'
+    ;envVars.NODE_ENV = 'test'
 })
 afterEach(() => {
-    for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k] }
+    for (const k of KEYS) { if (saved[k] === undefined) delete envVars[k]; else envVars[k] = saved[k] }
     vi.restoreAllMocks()
 })
 
@@ -80,6 +82,39 @@ describe('mock mode (no CHAPA_SECRET_KEY)', () => {
     })
 })
 
+describe('production without Chapa keys', () => {
+    beforeEach(() => { envVars.NODE_ENV = 'production' })
+
+    it('is disabled (never a silent sandbox) unless CHAPA_SANDBOX_SECRET is set', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch')
+        expect(chapa.chapaMode()).toBe('disabled')
+        expect(chapa.paymentsEnabled()).toBe(false)
+        expect(chapa.webhookConfigured()).toBe(false)
+        await expect(chapa.initializeCheckout({ txRef: 'ELabc', amountCents: 100, title: 't', description: 'd', callbackUrl: 'x', returnUrl: 'y', baseUrl: 'b', bookingId: 'b' })).rejects.toThrow(/not available/)
+        expect((await chapa.initiateTransfer({ reference: 'POx', amountCents: 1000, accountName: 'a', accountNumber: '1', bankCode: 'cbe' })).status).toBe('failed')
+        expect((await chapa.requestRefund({ txRef: 'ELx', amountCents: 100, reason: 'r', reference: 'RFx' })).status).toBe('failed')
+        expect((await chapa.verifyTransaction('ELabc')).status).toBe('pending')
+        expect(() => chapa.signSandboxPayload('{}', 'webhook')).toThrow()
+        expect(fetchSpy).not.toHaveBeenCalled()
+    })
+    it('the service-role key alone no longer enables or signs the sandbox', () => {
+        process.env.SUPABASE_SERVICE_ROLE_KEY = 'x'.repeat(64)
+        expect(chapa.chapaMode()).toBe('disabled')
+    })
+    it('an explicit CHAPA_SANDBOX_SECRET (32+ chars) enables the sandbox', () => {
+        process.env.CHAPA_SANDBOX_SECRET = 'short'
+        expect(chapa.chapaMode()).toBe('disabled')
+        process.env.CHAPA_SANDBOX_SECRET = 'a'.repeat(40)
+        expect(chapa.chapaMode()).toBe('mock')
+        const raw = '{"tx_ref":"ELabc"}'
+        expect(chapa.verifyWebhookSignature(raw, headers(chapa.signSandboxPayload(raw, 'webhook')))).toBe(true)
+    })
+    it('live keys win', () => {
+        process.env.CHAPA_SECRET_KEY = 'CHASECK_TEST-x'
+        expect(chapa.chapaMode()).toBe('live')
+    })
+})
+
 describe('live mode', () => {
     beforeEach(() => {
         process.env.CHAPA_SECRET_KEY = 'CHASECK_TEST-x'
@@ -87,14 +122,49 @@ describe('live mode', () => {
         process.env.CHAPA_TRANSFER_APPROVAL_SECRET = 'apsec'
     })
 
-    it('verifies both Chapa signature styles and rejects others', () => {
+    it('accepts only the payload HMAC; the static chapa-signature is replayable and ignored', () => {
         const raw = '{"tx_ref":"ELabc"}'
         expect(chapa.verifyWebhookSignature(raw, headers({ 'x-chapa-signature': hmac('whsec', raw) }))).toBe(true)
-        expect(chapa.verifyWebhookSignature(raw, headers({ 'chapa-signature': hmac('whsec', 'whsec') }))).toBe(true)
+        expect(chapa.verifyWebhookSignature(raw, headers({ 'chapa-signature': hmac('whsec', 'whsec') }))).toBe(false)
+        expect(chapa.verifyWebhookSignature('{"tx_ref":"ELother"}', headers({ 'x-chapa-signature': hmac('whsec', raw) }))).toBe(false)
         expect(chapa.verifyWebhookSignature(raw, headers({ 'x-chapa-signature': hmac('other', raw) }))).toBe(false)
         expect(chapa.verifyWebhookSignature(raw, headers({}))).toBe(false)
-        expect(chapa.verifyTransferApprovalSignature(raw, headers({ 'chapa-signature': hmac('apsec', 'apsec') }))).toBe(true)
-        expect(chapa.verifyTransferApprovalSignature(raw, headers({ 'chapa-signature': hmac('whsec', 'whsec') }))).toBe(false)
+        expect(chapa.verifyTransferApprovalSignature(raw, headers({ 'x-chapa-signature': hmac('apsec', raw) }))).toBe(true)
+        expect(chapa.verifyTransferApprovalSignature(raw, headers({ 'chapa-signature': hmac('apsec', 'apsec') }))).toBe(false)
+        expect(chapa.verifyTransferApprovalSignature(raw, headers({ 'x-chapa-signature': hmac('whsec', raw) }))).toBe(false)
+    })
+
+    it('transfer verify: only a definite Chapa answer settles; errors stay pending', async () => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ data: { status: 'failed' } }))
+        expect(await chapa.verifyTransfer('POabc')).toBe('failed')
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ data: { status: 'success' } }))
+        expect(await chapa.verifyTransfer('POabc')).toBe('success')
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ message: 'not found' }, 404))
+        expect(await chapa.verifyTransfer('POabc')).toBe('pending')
+        vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('timeout'))
+        expect(await chapa.verifyTransfer('POabc')).toBe('pending')
+    })
+
+    it('refund: v1 POST /refund/{tx_ref}; confirmed / rejected / unknown outcomes', async () => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ status: 'success', message: 'Refund processed', data: { reference: 'RFCH1' } }))
+        expect(await chapa.requestRefund({ txRef: 'ELabcdefghijklmnop', amountCents: 50050, reason: 'No show', reference: 'RFabcdefghijklmnop' }))
+            .toEqual({ status: 'refunded', providerReference: 'RFCH1', message: null })
+        const [url, init] = fetchSpy.mock.calls[0]
+        expect(url).toBe('https://api.chapa.co/v1/refund/ELabcdefghijklmnop')
+        expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({ amount: '500.50', reason: 'No show', reference: 'RFabcdefghijklmnop' })
+
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ status: 'failed', message: 'Transaction not refundable' }, 400))
+        expect(await chapa.requestRefund({ txRef: 'ELx', amountCents: 100, reason: 'r', reference: 'RFx' })).toMatchObject({ status: 'failed', message: 'Transaction not refundable' })
+
+        vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('timeout'))
+        expect((await chapa.requestRefund({ txRef: 'ELx', amountCents: 100, reason: 'r', reference: 'RFx' })).status).toBe('pending')
+    })
+
+    it('refund verify: only refunded/reversed from Chapa counts', async () => {
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ data: { status: 'refunded' } }))
+        expect(await chapa.verifyRefund('ELabc')).toBe('refunded')
+        vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(okResponse({ data: { status: 'success' } }))
+        expect(await chapa.verifyRefund('ELabc')).toBe('unknown')
     })
     it('refuses to sign sandbox payloads', () => {
         expect(() => chapa.signSandboxPayload('{}', 'webhook')).toThrow()

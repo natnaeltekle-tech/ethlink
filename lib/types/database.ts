@@ -384,6 +384,12 @@ export type Database = {
                     dispute_reason: string | null
                     dispute_resolution: string | null
                     dispute_resolved_at: string | null
+                    refund_status: 'pending' | 'refunded' | 'failed' | null
+                    refund_reference: string | null
+                    refund_provider_reference: string | null
+                    refund_requested_at: string | null
+                    refund_completed_at: string | null
+                    refund_failure_reason: string | null
                     payout_status: 'unpaid' | 'paid_out'
                     paid_out_at: string | null
                     payout_method: 'telebirr' | 'cbe' | 'cash' | 'other' | null
@@ -418,6 +424,12 @@ export type Database = {
                     dispute_reason?: string | null
                     dispute_resolution?: string | null
                     dispute_resolved_at?: string | null
+                    refund_status?: 'pending' | 'refunded' | 'failed' | null
+                    refund_reference?: string | null
+                    refund_provider_reference?: string | null
+                    refund_requested_at?: string | null
+                    refund_completed_at?: string | null
+                    refund_failure_reason?: string | null
                     payout_status?: 'unpaid' | 'paid_out'
                     paid_out_at?: string | null
                     payout_method?: 'telebirr' | 'cbe' | 'cash' | 'other' | null
@@ -452,6 +464,12 @@ export type Database = {
                     dispute_reason?: string | null
                     dispute_resolution?: string | null
                     dispute_resolved_at?: string | null
+                    refund_status?: 'pending' | 'refunded' | 'failed' | null
+                    refund_reference?: string | null
+                    refund_provider_reference?: string | null
+                    refund_requested_at?: string | null
+                    refund_completed_at?: string | null
+                    refund_failure_reason?: string | null
                     payout_status?: 'unpaid' | 'paid_out'
                     paid_out_at?: string | null
                     payout_method?: 'telebirr' | 'cbe' | 'cash' | 'other' | null
@@ -600,12 +618,12 @@ export type Database = {
                 Row: {
                     id: string; tx_ref: string; booking_id: string; customer_id: string | null; amount_cents: number
                     commission_rate_bps: number; commission_amount_cents: number; seller_net_amount_cents: number
-                    currency: 'ETB'; provider: 'chapa' | 'sandbox' | 'manual'
+                    currency: 'ETB'; provider: 'chapa' | 'sandbox'
                     status: 'initialized' | 'succeeded' | 'failed' | 'duplicate' | 'orphaned'
                     checkout_url: string | null; provider_reference: string | null; failure_reason: string | null
                     created_at: string; paid_at: string | null
                 }
-                Insert: { tx_ref: string; booking_id: string; amount_cents: number; commission_rate_bps: number; commission_amount_cents: number; seller_net_amount_cents: number; customer_id?: string | null; provider?: 'chapa' | 'sandbox' | 'manual' }
+                Insert: { tx_ref: string; booking_id: string; amount_cents: number; commission_rate_bps: number; commission_amount_cents: number; seller_net_amount_cents: number; customer_id?: string | null; provider?: 'chapa' | 'sandbox' }
                 Update: { status?: 'initialized' | 'succeeded' | 'failed' | 'duplicate' | 'orphaned'; checkout_url?: string | null; provider_reference?: string | null; failure_reason?: string | null }
                 Relationships: []
             }
@@ -898,6 +916,8 @@ export type Database = {
             }
             approve_payout: { Args: { p_reference: string }; Returns: boolean }
             finalize_payout: { Args: { p_reference: string; p_success: boolean; p_provider_reference: string | null; p_reason: string | null }; Returns: string }
+            begin_refund: { Args: { p_booking: string; p_reference: string; p_reason: string }; Returns: Json }
+            finalize_refund: { Args: { p_booking: string; p_success: boolean; p_provider_reference: string | null; p_reason: string | null }; Returns: string }
             seller_available_cents: { Args: { p_user: string }; Returns: number }
             wallet_summary_for: { Args: { p_user: string }; Returns: Json }
             my_wallet_summary: { Args: Record<string, never>; Returns: Json }

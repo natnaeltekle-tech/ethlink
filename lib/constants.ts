@@ -1,5 +1,5 @@
 export const CONFIG = {
-    COMMISSION_RATE: 0.10, // 10%
+    COMMISSION_RATE: 0.07, // 7%
     // Free-tier Flash-Lite models only (fast, cheap); override with GEMINI_MODEL_VERSION / GEMINI_FALLBACK_MODEL.
     GEMINI_DEFAULT_MODEL: 'gemini-flash-lite-latest',
     // Used when the main model is overloaded, rate-limited, slow or unavailable.

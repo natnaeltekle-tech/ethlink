@@ -1,14 +1,25 @@
 import { createHmac } from 'crypto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const approvePayout = vi.fn()
 const settleCharge = vi.fn()
 const settlePayout = vi.fn()
-vi.mock('@/lib/escrow/service', () => ({ approvePayout, settleCharge, settlePayout, EscrowError: class EscrowError extends Error {} }))
+const recheckRefundForCharge = vi.fn()
+vi.mock('@/lib/escrow/service', () => ({ approvePayout, settleCharge, settlePayout, recheckRefundForCharge, EscrowError: class EscrowError extends Error {} }))
 
 process.env.CHAPA_SECRET_KEY = ''
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test'
 const { signSandboxPayload } = await import('@/lib/chapa')
+const liveSign = (body: unknown) => ({ 'x-chapa-signature': createHmac('sha256', 'whsec-live').update(JSON.stringify(body)).digest('hex') })
+function goLive() {
+    process.env.CHAPA_SECRET_KEY = 'CHASECK_TEST-x'
+    process.env.CHAPA_WEBHOOK_SECRET = 'whsec-live'
+}
+afterEach(() => {
+    delete process.env.CHAPA_WEBHOOK_SECRET
+    process.env.CHAPA_SECRET_KEY = ''
+    vi.restoreAllMocks()
+})
 const approval = await import('@/app/api/webhooks/chapa/transfer-approval/route')
 const webhook = await import('@/app/api/webhooks/chapa/route')
 const legacy = await import('@/app/api/payment/callback/route')
@@ -80,5 +91,52 @@ describe('payment webhook', () => {
         settleCharge.mockRejectedValue(new Error('db down'))
         const body = { tx_ref: 'ELabcdefghijklmnop', status: 'success' }
         expect((await webhook.POST(req(url, body, signed(body, 'webhook')))).status).toBe(500)
+    })
+})
+
+describe('payment webhook in live mode', () => {
+    const url = 'http://t/api/webhooks/chapa'
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+
+    it('a forged-looking "payout.failed" is not trusted: Chapa says success → completed', async () => {
+        goLive()
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: { status: 'success' } }))
+        settlePayout.mockResolvedValue('completed')
+        const body = { event: 'payout.failed', type: 'Payout', status: 'failed', reference: REF }
+        const res = await webhook.POST(req(url, body, liveSign(body)))
+        expect(res.status).toBe(200)
+        expect(settlePayout).toHaveBeenCalledWith(REF, true, null, null)
+    })
+    it('inconclusive verify keeps the payout pending — never reversed on the body', async () => {
+        goLive()
+        vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('timeout'))
+        const body = { event: 'payout.failed', type: 'Payout', status: 'failed', reference: REF }
+        const res = await webhook.POST(req(url, body, liveSign(body)))
+        expect(await res.json()).toMatchObject({ payout: 'pending' })
+        expect(settlePayout).not.toHaveBeenCalled()
+    })
+    it('reverses only when Chapa itself reports the transfer failed', async () => {
+        goLive()
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: { status: 'failed' } }))
+        settlePayout.mockResolvedValue('failed')
+        const body = { event: 'payout.failed', type: 'Payout', status: 'failed', reference: REF, reason: 'attacker text' }
+        await webhook.POST(req(url, body, liveSign(body)))
+        expect(settlePayout).toHaveBeenCalledWith(REF, false, null, 'Transfer failed at the bank')
+    })
+    it('rejects the static chapa-signature header even with the right secret', async () => {
+        goLive()
+        const body = { event: 'payout.failed', type: 'Payout', status: 'failed', reference: REF }
+        const staticSig = createHmac('sha256', 'whsec-live').update('whsec-live').digest('hex')
+        expect((await webhook.POST(req(url, body, { 'chapa-signature': staticSig }))).status).toBe(401)
+        expect(settlePayout).not.toHaveBeenCalled()
+    })
+    it('refund events are re-checked with Chapa, never settled from the body', async () => {
+        goLive()
+        recheckRefundForCharge.mockResolvedValue('pending')
+        const body = { event: 'charge.refunded', status: 'refunded', tx_ref: 'ELabcdefghijklmnop' }
+        const res = await webhook.POST(req(url, body, liveSign(body)))
+        expect(await res.json()).toMatchObject({ refund: 'pending' })
+        expect(recheckRefundForCharge).toHaveBeenCalledWith('ELabcdefghijklmnop')
+        expect(settleCharge).not.toHaveBeenCalled()
     })
 })

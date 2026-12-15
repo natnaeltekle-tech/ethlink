@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils'
 // ─── Overview ───────────────────────────────────────────────────────────────
 export function IncomeSummary({ income }: { income: ProviderDashboard['income'] }) {
     const cards = [
-        { label: 'Net earned', value: income.netEarned, hint: 'Completed jobs, after 10% commission', icon: Wallet, tone: 'text-foreground' },
+        { label: 'Net earned', value: income.netEarned, hint: 'Completed jobs, after 7% commission', icon: Wallet, tone: 'text-foreground' },
         { label: 'In escrow', value: income.inEscrow, hint: 'Paid by customers, released on completion', icon: Clock, tone: 'text-violet-500' },
         { label: 'Awaiting payout', value: income.awaitingPayout, hint: 'Completed, payout being processed', icon: Banknote, tone: 'text-amber-500' },
         { label: 'Paid out', value: income.paidOut, hint: 'Sent to your Telebirr / CBE', icon: Check, tone: 'text-green-500' },

@@ -5,7 +5,10 @@ import {
     initiateTransfer,
     isMockMode,
     newReference,
+    paymentsEnabled,
+    requestRefund,
     signSandboxPayload,
+    verifyRefund,
     verifyTransaction,
     verifyTransfer,
 } from '@/lib/chapa'
@@ -23,6 +26,7 @@ import { revalidateWorkspaces } from '@/lib/revalidate'
  *   startCheckout → (Chapa / sandbox) → settleCharge → booking paid, escrow held
  *   releaseBooking (customer / admin / 48h cron) → seller balance credited
  *   requestWithdrawal → transfer → approvePayout → settlePayout
+ *   startRefund (admin) → Chapa refund → finalizeRefund (only once Chapa confirms)
  */
 
 export const MIN_WITHDRAWAL_CENTS = 10_000 // 100 ETB
@@ -58,6 +62,8 @@ function sqlError(error: { message?: string } | null): EscrowError {
         return new EscrowError(`For your security, a new or changed payout account can receive money from ${when}.`, 'account_cooldown', 409)
     }
     if (pick('PAYOUT_BELOW_MINIMUM')) return new EscrowError(`The minimum withdrawal is ${formatETB(MIN_WITHDRAWAL_CENTS, { compact: true })}`, 'below_minimum', 422)
+    if (pick('NOT_REFUNDABLE')) return new EscrowError('Only paid or disputed bookings can be refunded', 'not_refundable', 409)
+    if (pick('REFUND_IN_PROGRESS')) return new EscrowError('A refund is being processed for this booking', 'refund_in_progress', 409)
     if (pick('INSUFFICIENT_BALANCE')) return new EscrowError('That is more than your available balance', 'insufficient_balance', 409)
     console.error('[Escrow] database error:', m)
     return new EscrowError('Something went wrong. Please try again.', 'internal', 500)
@@ -79,7 +85,12 @@ async function adminIds(admin: Admin): Promise<string[]> {
 // ── Checkout ────────────────────────────────────────────────────────────────
 export type CheckoutUser = { id: string; email?: string | null; user_metadata?: Record<string, unknown> | null }
 
+function assertEnabled(what: string) {
+    if (!paymentsEnabled()) throw new EscrowError(`${what} are not available right now. Please try again later.`, 'payments_disabled', 503)
+}
+
 export async function startCheckout(params: { bookingId: string; user: CheckoutUser; baseUrl: string }) {
+    assertEnabled('Online payments')
     const admin = db()
     const mock = isMockMode()
     const { data: attempt, error } = await admin.rpc('create_payment_attempt', {
@@ -239,22 +250,6 @@ async function afterPaid(admin: Admin, bookingId: string) {
     revalidateWorkspaces()
 }
 
-/** Admin recorded an offline payment (cash, Telebirr to the company number, bank transfer). */
-export async function confirmManualPayment(params: { bookingId: string; method: string; reference: string | null }) {
-    const admin = db()
-    const { data: attempt, error } = await admin.rpc('create_payment_attempt', {
-        p_booking: params.bookingId, p_customer: null, p_provider: 'manual', p_tx_ref: newReference('EL'),
-    })
-    if (error || !attempt) throw sqlError(error)
-    const { data, error: e2 } = await admin.rpc('confirm_escrow_payment', {
-        p_tx_ref: attempt.tx_ref, p_amount_cents: attempt.amount_cents, p_provider_reference: params.reference, p_method: params.method,
-    })
-    if (e2) throw sqlError(e2)
-    const r = (data ?? {}) as { status?: string }
-    if (r.status === 'success') await afterPaid(admin, params.bookingId)
-    return r.status ?? 'unknown'
-}
-
 // ── Release ─────────────────────────────────────────────────────────────────
 export async function releaseBooking(bookingId: string, by: 'customer' | 'admin' | 'auto'): Promise<string> {
     const admin = db()
@@ -284,6 +279,7 @@ export async function releaseDueEscrow(): Promise<string[]> {
 // ── Withdrawals ─────────────────────────────────────────────────────────────
 export async function requestWithdrawal(params: { userId: string; amountCents: number; accountId: string; baseUrl: string }) {
     if (!Number.isInteger(params.amountCents) || params.amountCents <= 0) throw new EscrowError('Enter a valid amount', 'invalid_amount', 422)
+    assertEnabled('Withdrawals')
     const admin = db()
     const reference = newReference('PO')
     const { data: req, error } = await admin.rpc('request_payout', {
@@ -345,6 +341,106 @@ export async function recheckPendingPayouts(): Promise<number> {
     for (const { reference } of data ?? []) {
         const s = await verifyTransfer(reference)
         if (s !== 'pending') { await settlePayout(reference, s === 'success', null, s === 'failed' ? 'Transfer failed at the bank' : null); settled++ }
+    }
+    return settled
+}
+
+// ── Refunds ─────────────────────────────────────────────────────────────────
+export type RefundOutcome = 'refunded' | 'pending' | 'failed'
+
+type RefundStart = { status: 'started' | 'in_progress' | 'already_refunded'; tx_ref?: string | null; amount_cents?: number | null; provider?: string | null; reference?: string | null }
+
+/**
+ * Admin chose "refund the customer". The booking is marked refund-pending (escrow stays
+ * held, nobody can release it) and Chapa is asked to return the money. Users are told
+ * "refunded" only after Chapa confirms; a failure leaves the money in escrow for a retry.
+ */
+export async function startRefund(bookingId: string, reason: string): Promise<{ outcome: RefundOutcome; message: string | null }> {
+    assertEnabled('Refunds')
+    const admin = db()
+    const { data, error } = await admin.rpc('begin_refund', { p_booking: bookingId, p_reference: newReference('RF'), p_reason: reason })
+    if (error) throw sqlError(error)
+    const r = (data ?? {}) as RefundStart
+    if (r.status === 'already_refunded') return { outcome: 'refunded', message: null }
+
+    const b = await loadBooking(admin, bookingId)
+    if (r.status === 'in_progress' && r.provider === 'chapa') {
+        // Never send a second refund request for the same charge; ask Chapa what happened to the first.
+        const settled = await recheckRefund(admin, bookingId, r.tx_ref ?? null)
+        return { outcome: settled === 'refunded' ? 'refunded' : 'pending', message: settled === 'refunded' ? null : 'Waiting for Chapa to confirm the refund' }
+    }
+    if (r.status === 'started' && b) {
+        await notify(admin, [
+            { user_id: b.user_id, content: `Eth-Links approved a refund of ${formatETB(r.amount_cents)} for ${b.title}. We've asked Chapa to return it and will tell you as soon as it's confirmed.`, link: `/receipt/${b.id}` },
+            { user_id: b.sellerId, content: `The dispute on ${b.title} was resolved in the customer's favour. Their payment is being refunded. Note from Eth-Links: ${reason}`, link: '/provider/jobs?tab=history' },
+        ])
+    }
+
+    if (r.provider !== 'chapa') {
+        // Sandbox / pre-escrow test booking: no real Chapa charge exists, so nothing can be sent back.
+        const result = await finalizeRefund(admin, bookingId, true, 'NO-CHAPA-CHARGE', null, 'test')
+        return { outcome: result === 'failed' ? 'failed' : 'refunded', message: null }
+    }
+    if (!r.tx_ref || !r.amount_cents) {
+        await finalizeRefund(admin, bookingId, false, null, 'No Chapa charge reference on this booking', 'live')
+        return { outcome: 'failed', message: 'No Chapa charge reference on this booking' }
+    }
+
+    const refund = await requestRefund({ txRef: r.tx_ref, amountCents: r.amount_cents, reason, reference: r.reference ?? newReference('RF') })
+    await logPaymentEvent({ txRef: r.tx_ref, bookingId, provider: 'chapa', status: refund.status === 'failed' ? 'ignored' : 'received', message: `refund_${refund.status}${refund.message ? `: ${refund.message}` : ''}`.slice(0, 300) })
+    if (refund.status === 'pending') return { outcome: 'pending', message: refund.message }
+    const result = await finalizeRefund(admin, bookingId, refund.status === 'refunded', refund.providerReference, refund.message, 'live')
+    return { outcome: result === 'failed' ? 'failed' : 'refunded', message: refund.message }
+}
+
+async function finalizeRefund(admin: Admin, bookingId: string, success: boolean, providerReference: string | null, reason: string | null, kind: 'live' | 'test'): Promise<string> {
+    const { data, error } = await admin.rpc('finalize_refund', { p_booking: bookingId, p_success: success, p_provider_reference: providerReference, p_reason: reason })
+    if (error) throw sqlError(error)
+    const result = data as string
+    const b = await loadBooking(admin, bookingId)
+    if (b && result === 'refunded') {
+        await notify(admin, [
+            {
+                user_id: b.user_id,
+                content: kind === 'test'
+                    ? `Refund approved for ${b.title}. This booking was paid in test mode, so no real money was charged or returned.`
+                    : `Refund confirmed: ${formatETB(b.gross_amount_cents)} for ${b.title} has been returned through Chapa to your original payment method.`,
+                link: `/receipt/${b.id}`,
+            },
+            { user_id: b.sellerId, content: `The payment for ${b.title} was refunded to the customer.`, link: '/provider/jobs?tab=history' },
+        ])
+    } else if (b && result === 'failed') {
+        const ids = await adminIds(admin)
+        await notify(admin, ids.map((id) => ({ user_id: id, content: `Refund for ${b.title} failed: ${reason ?? 'unknown error'}. The money is still held in escrow — retry from the admin dashboard.`, link: '/admin#disputes' })))
+    }
+    revalidateWorkspaces()
+    return result
+}
+
+async function recheckRefund(admin: Admin, bookingId: string, txRef: string | null): Promise<'refunded' | 'pending'> {
+    if (!txRef) return 'pending'
+    if ((await verifyRefund(txRef)) !== 'refunded') return 'pending'
+    const result = await finalizeRefund(admin, bookingId, true, null, null, 'live')
+    return result === 'refunded' || result === 'already_refunded' ? 'refunded' : 'pending'
+}
+
+/** A (signed) Chapa refund webhook arrived: confirm it with Chapa's API, never with the body. */
+export async function recheckRefundForCharge(txRef: string): Promise<'refunded' | 'pending' | 'ignored'> {
+    const admin = db()
+    const { data } = await admin.from('bookings').select('id').eq('tx_ref', txRef).eq('refund_status', 'pending').maybeSingle()
+    if (!data) return 'ignored'
+    return recheckRefund(admin, data.id, txRef)
+}
+
+/** Cron: settle refunds whose confirmation never arrived. */
+export async function recheckPendingRefunds(): Promise<number> {
+    if (chapaMode() !== 'live') return 0
+    const admin = db()
+    const { data } = await admin.from('bookings').select('id, tx_ref')
+        .eq('refund_status', 'pending').lt('refund_requested_at', new Date(Date.now() - 15 * 60_000).toISOString()).limit(50)
+    let settled = 0
+    for (const row of data ?? []) {
+        if ((await recheckRefund(admin, row.id, row.tx_ref)) === 'refunded') settled++
     }
     return settled
 }
